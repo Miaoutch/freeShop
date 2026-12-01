@@ -17,6 +17,10 @@ declare module 'claude-code' {
       newFolder: Shaped<string>
       filter: Shaped<string>
       renaming: Shaped<string>
+      collapsed: Shaped<string[]>
+      menuFolder: Shaped<string>
+      dialogMode: Shaped<string>
+      barMode: Shaped<string>
     }
   }
 }

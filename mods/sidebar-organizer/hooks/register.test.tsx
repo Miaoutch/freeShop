@@ -5,7 +5,7 @@ const PANE = {
   component: 'Pane',
   requestId: 'sidebar-organizer',
   props: {
-    title: 'Sidebar organizer',
+    title: 'Organizer',
     isFocused: false,
     bodyColumns: 60,
     placement: 'dock',
@@ -24,6 +24,7 @@ test('the pane lists folders and sessions, and selection drives move and archive
   const calls: { tool: string; args: unknown }[] = []
   on('command.register', () => ({ value: { command: 'organizer' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.close', () => ({ value: undefined }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('mcp.call', (_, e) => {
     const { tool, args } = e as unknown as { tool: string; args: unknown }
@@ -44,17 +45,21 @@ test('the pane lists folders and sessions, and selection drives move and archive
   await ui.press({ key: 's-s2' } as never)
   expect((await ui.find({ type: 'Text', text: /selected/ }))?.text).toContain('1 selected')
 
+  await ui.press({ key: 'bar-move' } as never)
   await ui.select({ key: 'move-to', value: 'g1' } as never)
   const move = calls.find(c => c.tool === 'move_sessions')
   expect(move?.args).toEqual({ session_ids: ['s2'], group_id: 'g1' })
 
   await ui.press({ key: 's-s1' } as never)
   await ui.press({ key: 'archive' } as never)
+  expect(calls.some(c => c.tool === 'archive_session')).toBe(false)
+  await ui.press({ key: 'archive-confirm' } as never)
   expect(calls.some(c => c.tool === 'archive_session')).toBe(true)
 
   await ui.press({ key: 'sel-all' } as never)
   expect((await ui.find({ type: 'Text', text: /selected/ }))?.text).toContain('2 selected')
-  await ui.press({ key: 'sel-invert' } as never)
+  expect((await ui.find({ type: 'Button', key: 'sel-all' } as never))?.text).toContain('Deselect all')
+  await ui.press({ key: 'sel-all' } as never)
   expect((await ui.find({ type: 'Text', text: /selected/ }))?.text).toContain('0 selected')
 
   await ui.input({ key: 'filter', text: 'acme', kind: 'change' } as never)
@@ -65,5 +70,11 @@ test('the pane lists folders and sessions, and selection drives move and archive
   await ui.input({ key: 'ren-input-g1', text: 'Key clients' } as never)
   const ren = calls.find(c => c.tool === 'rename_group')
   expect(ren?.args).toEqual({ group_id: 'g1', name: 'Key clients' })
+  await ui.press({ key: 'create-folder' } as never)
+  await ui.input({ key: 'create-folder-input', text: 'Personal' } as never)
+  expect(calls.find(c => c.tool === 'create_group')?.args).toEqual({ name: 'Personal' })
+
+  await ui.press({ key: 'del-g1' } as never)
+  expect(calls.find(c => c.tool === 'delete_group')?.args).toEqual({ group_id: 'g1' })
   await ui.unmount()
 })

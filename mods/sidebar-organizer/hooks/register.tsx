@@ -6,7 +6,7 @@ import type { Data, Folder, Session } from '../types'
 type Engine = Parameters<Hook<'session.start'>>[0]
 
 const PANE = 'sidebar-organizer'
-const TITLE = 'Sidebar organizer'
+const TITLE = 'Organizer'
 const NO_FOLDER = '__none__'
 
 const data = atom({ plugin: 'sidebar-organizer', key: 'data' } as const, { folders: [], sessions: [], loadedAt: '' } as Data, {
@@ -17,8 +17,13 @@ const status = atom({ plugin: 'sidebar-organizer', key: 'status' } as const, '',
 const newFolder = atom({ plugin: 'sidebar-organizer', key: 'newFolder' } as const, '', { shape: 'newFolder-1' })
 const filter = atom({ plugin: 'sidebar-organizer', key: 'filter' } as const, '', { shape: 'filter-1' })
 const renaming = atom({ plugin: 'sidebar-organizer', key: 'renaming' } as const, '', { shape: 'renaming-1' })
+const collapsed = atom({ plugin: 'sidebar-organizer', key: 'collapsed' } as const, [] as string[], { shape: 'collapsed-1' })
+// Folder whose action dialog is open ('' none), and what the dialog or bottom bar is asking for.
+const menuFolder = atom({ plugin: 'sidebar-organizer', key: 'menuFolder' } as const, '', { shape: 'menuFolder-1' })
+const dialogMode = atom({ plugin: 'sidebar-organizer', key: 'dialogMode' } as const, '', { shape: 'dialogMode-1' })
+const barMode = atom({ plugin: 'sidebar-organizer', key: 'barMode' } as const, '', { shape: 'barMode-1' })
 
-// Calls one of the Claude desktop app's own tools (sidebar, sessions) and returns its text.
+// Calls one of the desktop app's own tools (sidebar, sessions) and returns its text.
 async function ccd($: Engine, server: string, tool: string, args: Record<string, unknown> = {}): Promise<string> {
   try {
     const r = await $.mcp.call(server, tool, args)
@@ -116,7 +121,7 @@ async function archiveSelected($: Engine) {
     try {
       await ccd($, 'ccd_session_mgmt', 'archive_session', {
         session_id: id,
-        reason: 'Bulk archive from Sidebar organizer',
+        reason: 'Bulk archive from the Organizer mod',
       })
       done++
     } catch {
@@ -162,8 +167,40 @@ function matches(s: Session, q: string): boolean {
 
 const DAY = 86400000
 
+async function renameSession($: Engine, id: string, title: string) {
+  const clean = title.trim()
+  await update($, barMode, () => '')
+  if (!clean) return
+  try {
+    await ccd($, 'ccd_session_mgmt', 'set_session_title', { session_id: id, title: clean })
+    await refresh($)
+    await setStatus($, `Session renamed to “${clean}”`)
+  } catch (err) {
+    await setStatus($, `Error: ${(err as Error).message}`)
+  }
+}
+
+
+// Palette of the mockup (Claude Code dark, terracotta accent).
+const C = {
+  surface: '#1b1c21',
+  raised: '#23242a',
+  border: '#272930',
+  text: '#e5e7eb',
+  muted: '#9ca3af',
+  accent: '#da7756',
+  amber: '#fbbf24',
+  green: '#34d399',
+  rose: '#fda4af',
+}
+
 function toggle(list: string[], id: string): string[] {
   return list.includes(id) ? list.filter(x => x !== id) : [...list, id]
+}
+
+function ageMs(iso: string): number {
+  const t = Date.parse(iso)
+  return t ? Date.now() - t : 0
 }
 
 function ago(iso: string): string {
@@ -176,179 +213,321 @@ function ago(iso: string): string {
   return `${Math.round(h / 24)} d`
 }
 
+async function closeMenu($: Engine) {
+  await update($, menuFolder, () => '')
+  await update($, dialogMode, () => '')
+}
+
+async function createAndMove($: Engine, name: string) {
+  const clean = name.trim()
+  if (!clean) return
+  try {
+    await ccd($, 'ccd_sidebar', 'create_group', { name: clean })
+    await refresh($)
+    const folder = (await read($, data)).folders.find(f => f.name === clean)
+    if (folder) await moveSelected($, folder.id)
+  } catch (err) {
+    await setStatus($, `Error: ${(err as Error).message}`)
+  }
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'organizer',
-      description: 'Open the Sidebar organizer pane: sidebar folders and bulk archive',
+      description: 'Open the Organizer pane: sidebar folders and bulk actions on sessions',
     })
 
     return next(e)
   })
 
   on('command.run', { command: 'organizer' }, async $ => {
-    await $.ui.open({ id: PANE, title: TITLE })
+    await $.ui.open({ id: PANE, title: TITLE, closeOnEscape: true })
     void refresh($)
 
-    return { text: 'Sidebar organizer pane opened.' }
+    return { text: 'Organizer pane opened.' }
   })
 
+  // Escape (the person's close) first clears the selection; with nothing selected it closes the pane.
+  on('ui.close', async ($, e, next) => {
+    if (e.id === PANE && e.origin.kind === 'person') {
+      const sel = await read($, selected)
+      if (sel.length > 0) {
+        await update($, selected, () => [])
+        await update($, barMode, () => '')
+        return { value: undefined }
+      }
+    }
+    return next(e)
+  })
+
+  // ── Main pane ────────────────────────────────────────────────────────────
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button, Input, Select } = $.ui.resolve(e)
     const d = await read($, data)
     const sel = await read($, selected)
     const msg = await read($, status)
-    const draft = await read($, newFolder)
     const q = await read($, filter)
-    const editing = await read($, renaming)
+    const closed = await read($, collapsed)
+    const mode = await read($, barMode)
+    const openFid = await read($, menuFolder)
+    const dmode = await read($, dialogMode)
+
     const visible = d.sessions.filter(s => matches(s, q))
     const visibleIds = visible.map(s => s.id)
+    const isOld = (s: Session) => !s.isRunning && ageMs(s.lastActivityAt) > 7 * DAY
 
     const sections: { folder: Folder | null; sessions: Session[] }[] = [
       ...d.folders.map(f => ({ folder: f, sessions: visible.filter(s => s.folderId === f.id) })),
       { folder: null, sessions: visible.filter(s => !s.folderId || !d.folders.some(f => f.id === s.folderId)) },
     ]
-
     const moveOptions = [
       ...d.folders.map(f => ({ value: f.id, label: f.name })),
       { value: NO_FOLDER, label: 'No folder' },
+      { value: '__new__', label: '＋ New folder…' },
     ]
+    const one = sel.length === 1 ? d.sessions.find(s => s.id === sel[0]) : undefined
+
+    const chip = (key: string, label: string, onPress: () => unknown) => (
+      <Button key={key} plain onPress={onPress}>
+        <Text size="footnote" color={C.text}>
+          {label}
+        </Text>
+      </Button>
+    )
 
     return (
       <Box flexDirection="column" gap={1}>
-        <Box flexDirection="row" gap={1}>
-          <Button key="refresh" onPress={() => refresh($)}>
-            Refresh
-          </Button>
-          <Text dimColor>{msg || (d.loadedAt ? '' : 'Press Refresh to load your sessions.')}</Text>
-        </Box>
-
-        <Input
-          key="new-folder"
-          label="New folder"
-          placeholder="Folder name"
-          submitLabel="Create"
-          value={draft}
-          onInput={value => update($, newFolder, () => value)}
-          onSubmit={value => createFolder($, value)}
-        />
-
-        <Input
-          key="filter"
-          label="Search"
-          placeholder="Filter by title"
-          value={q}
-          onInput={value => update($, filter, () => value)}
-          onSubmit={value => update($, filter, () => value)}
-        />
-
-        <Box flexDirection="row" gap={1}>
-          <Button key="sel-all" onPress={() => update($, selected, list => [...new Set([...list, ...visibleIds])])}>
-            Select all
-          </Button>
-          <Button key="sel-none" onPress={() => update($, selected, () => [])}>
-            None
-          </Button>
+        {/* Header: title, counts, search, refresh — one line */}
+        <Box flexDirection="row" alignItems="center" gap={1} flexWrap="nowrap">
+          <Text weight="semibold" color={C.text} wrap="truncate-end">
+            Organizer
+          </Text>
+          <Text mono size="caption" color={C.muted} wrap="truncate-end">
+            {d.loadedAt ? `${d.sessions.length} sessions · ${d.folders.length} folders` : 'not loaded'}
+          </Text>
+          <Box flexGrow={1} flexShrink={1} minWidth={10}>
+            <Input
+              key="filter"
+              placeholder="Search…"
+              value={q}
+              onInput={value => update($, filter, () => value)}
+              onSubmit={value => update($, filter, () => value)}
+            />
+          </Box>
           <Button
-            key="sel-invert"
-            onPress={() =>
-              update($, selected, list => [
-                ...list.filter(id => !visibleIds.includes(id)),
-                ...visibleIds.filter(id => !list.includes(id)),
-              ])
-            }
+            key="create-folder"
+            plain
+            label="Create folder"
+            onPress={() => update($, barMode, m => (m === 'create' ? '' : 'create'))}
           >
-            Invert
+            <Text color={mode === 'create' ? C.accent : C.text}>＋</Text>
           </Button>
-          <Button
-            key="sel-old"
-            onPress={() =>
-              update($, selected, () =>
-                visible.filter(s => !s.isRunning && Date.now() - Date.parse(s.lastActivityAt) > 7 * DAY).map(s => s.id),
+          <Button key="refresh" plain label="Refresh" onPress={() => refresh($)}>
+            <Text color={C.muted}>↻</Text>
+          </Button>
+        </Box>
+        {mode === 'create' && (
+          <Input
+            key="create-folder-input"
+            label="Create folder"
+            placeholder="Folder name"
+            submitLabel="Create"
+            autoFocus
+            onSubmit={async value => {
+              await update($, barMode, () => '')
+              await createFolder($, value)
+            }}
+          />
+        )}
+
+        {/* Selection chips + counter on the right, one line */}
+        <Box flexDirection="row" justifyContent="space-between" alignItems="center" flexWrap="nowrap" gap={1}>
+          <Box flexDirection="row" gap={1} flexShrink={1}>
+            {(() => {
+              const allSel = visibleIds.length > 0 && visibleIds.every(id => sel.includes(id))
+              return chip('sel-all', allSel ? 'Deselect all' : 'Select all', () =>
+                update($, selected, list =>
+                  allSel ? list.filter(id => !visibleIds.includes(id)) : [...new Set([...list, ...visibleIds])],
+                ),
               )
-            }
-          >
-            Idle for 7 days
-          </Button>
-        </Box>
-
-        <Box flexDirection="column" gap={1} borderStyle="round" paddingX={1}>
-          <Text bold>
+            })()}
+            <Button key="sel-old" plain onPress={() => update($, selected, () => visible.filter(isOld).map(s => s.id))}>
+              <Text size="footnote" color={C.amber}>
+                ● &gt; 7d
+              </Text>
+            </Button>
+          </Box>
+          <Text mono size="footnote" color={sel.length ? C.accent : C.muted} wrap="truncate-end">
             {sel.length} selected
           </Text>
-          {sel.length > 0 && (
-            <Box flexDirection="row" gap={1}>
-              <Select key="move-to" label="Move to" options={moveOptions} onSelect={value => moveSelected($, value)} />
-              <Button key="archive" variant="primary" onPress={() => archiveSelected($)}>
-                Archive
-              </Button>
-              <Button key="clear" onPress={() => update($, selected, () => [])}>
-                Clear selection
-              </Button>
-            </Box>
-          )}
         </Box>
 
-        {sections.map(({ folder, sessions }) => {
-          const fid = folder?.id ?? NO_FOLDER
-          const allIn = sessions.length > 0 && sessions.every(s => sel.includes(s.id))
-          return (
-            <Box key={`folder-${fid}`} flexDirection="column">
-              <Box flexDirection="row" gap={1}>
-                <Text bold>
-                  📁 {folder?.name ?? 'No folder'} <Text dimColor>({sessions.length})</Text>
+        {/* Batch actions, only while something is selected */}
+        {sel.length > 0 && (
+          <Box flexDirection="column" gap={1}>
+            <Box flexDirection="row" justifyContent="flex-end" gap={2}>
+              <Button key="bar-move" plain label="Move" onPress={() => update($, barMode, m => (m === 'move' ? '' : 'move'))}>
+                <Text size="footnote" color={C.text}>
+                  ⇪ Move
                 </Text>
-                {sessions.length > 0 && (
-                  <Button
-                    key={`all-${fid}`}
-                    plain
-                    onPress={() =>
-                      update($, selected, list =>
-                        allIn
-                          ? list.filter(id => !sessions.some(s => s.id === id))
-                          : [...new Set([...list, ...sessions.map(s => s.id)])],
-                      )
-                    }
-                  >
-                    <Text dimColor>{allIn ? 'uncheck all' : 'check all'}</Text>
-                  </Button>
-                )}
-                {folder && (
-                  <Button key={`ren-${fid}`} plain onPress={() => update($, renaming, () => folder.id)}>
-                    <Text dimColor>rename</Text>
-                  </Button>
-                )}
-                {folder && (
-                  <Button key={`del-${fid}`} plain onPress={() => deleteFolder($, folder)}>
-                    <Text dimColor>delete folder</Text>
-                  </Button>
-                )}
-              </Box>
-              {folder && editing === folder.id && (
-                <Input
-                  key={`ren-input-${fid}`}
-                  label="New name"
-                  value={folder.name}
-                  submitLabel="Rename"
-                  autoFocus
-                  onSubmit={value => renameFolder($, folder, value)}
-                />
-              )}
-              <Box flexDirection="column">
-              {sessions.map(s => (
-                <Button key={`s-${s.id}`} plain onPress={() => update($, selected, list => toggle(list, s.id))}>
-                  {sel.includes(s.id) ? '☑' : '☐'} {s.title}{' '}
-                  <Text dimColor>
-                    {s.isRunning ? '· running ' : ''}
-                    {ago(s.lastActivityAt)}
+              </Button>
+              {one && (
+                <Button key="bar-rename" plain label="Rename" onPress={() => update($, barMode, m => (m === 'rename' ? '' : 'rename'))}>
+                  <Text size="footnote" color={C.text}>
+                    ✎ Rename
                   </Text>
                 </Button>
-              ))}
+              )}
+              <Button key="archive" plain label="Archive" onPress={() => update($, barMode, m => (m === 'confirm' ? '' : 'confirm'))}>
+                <Text size="footnote" color={C.rose}>
+                  ⌫ Archive
+                </Text>
+              </Button>
+            </Box>
+            {mode === 'confirm' && (
+              <Box flexDirection="row" justifyContent="flex-end" alignItems="center" gap={2}>
+                <Text size="footnote" color={C.rose}>
+                  Archive {sel.length} session(s)?
+                </Text>
+                <Button
+                  key="archive-confirm"
+                  variant="primary"
+                  label="Confirm"
+                  onPress={async () => {
+                    await update($, barMode, () => '')
+                    await archiveSelected($)
+                  }}
+                />
+                <Button key="archive-cancel" label="Cancel" onPress={() => update($, barMode, () => '')} />
               </Box>
+            )}
+            {mode === 'move' && (
+              <Select
+                key="move-to"
+                label="Move to"
+                options={moveOptions}
+                onSelect={async value => {
+                  if (value === '__new__') return update($, barMode, () => 'new')
+                  await update($, barMode, () => '')
+                  await moveSelected($, value)
+                }}
+              />
+            )}
+            {mode === 'new' && (
+              <Input
+                key="new-folder"
+                label="New folder"
+                placeholder="Folder name"
+                submitLabel="Create and move"
+                autoFocus
+                onSubmit={async value => {
+                  await update($, barMode, () => '')
+                  await createAndMove($, value)
+                }}
+              />
+            )}
+            {one && mode === 'rename' && (
+              <Input
+                key="rename-session"
+                label="New title"
+                value={one.title}
+                submitLabel="Rename"
+                autoFocus
+                onSubmit={value => renameSession($, one.id, value)}
+              />
+            )}
+          </Box>
+        )}
+
+        {msg ? (
+          <Text size="caption" color={C.muted}>
+            {msg}
+          </Text>
+        ) : null}
+
+        {/* Folders */}
+        {sections.map(({ folder, sessions }) => {
+          const fid = folder?.id ?? NO_FOLDER
+          const isOpen = q ? sessions.length > 0 : !closed.includes(fid)
+          return (
+            <Box key={`folder-${fid}`} flexDirection="column" borderStyle="round" borderColor={C.border}>
+              <Box flexDirection="row" justifyContent="space-between" alignItems="center" paddingX={1}>
+                <Box flexDirection="row" alignItems="center" gap={1}>
+                  <Button key={`fold-${fid}`} plain label={folder?.name ?? 'No folder'} onPress={() => update($, collapsed, list => toggle(list, fid))}>
+                    <Text color={C.muted}>{isOpen ? '⌄' : '›'}</Text> {folder ? '📁' : '📂'}{' '}
+                    <Text weight="semibold" color={C.text}>
+                      {folder?.name ?? 'No folder'}
+                    </Text>{' '}
+                    <Text mono size="caption" color={C.muted}>
+                      {sessions.length}
+                    </Text>
+                  </Button>
+                  {folder && (
+                    <Button
+                      key={`ren-${fid}`}
+                      plain
+                      label="Rename folder"
+                      onPress={async () => {
+                        const isEditing = openFid === fid && dmode === 'rename'
+                        await update($, menuFolder, () => (isEditing ? '' : fid))
+                        await update($, dialogMode, () => (isEditing ? '' : 'rename'))
+                      }}
+                    >
+                      <Text color={openFid === fid ? C.accent : C.muted}>✎</Text>
+                    </Button>
+                  )}
+                </Box>
+                {folder && (
+                  <Button key={`del-${fid}`} plain label="Delete folder" onPress={() => deleteFolder($, folder)}>
+                    <Text color={C.rose}>✕</Text>
+                  </Button>
+                )}
+              </Box>
+              {folder && openFid === fid && dmode === 'rename' && (
+                <Box paddingX={2}>
+                  <Input
+                    key={`ren-input-${fid}`}
+                    label="New name"
+                    value={folder.name}
+                    submitLabel="Rename"
+                    autoFocus
+                    onSubmit={async value => {
+                      await closeMenu($)
+                      await renameFolder($, folder, value)
+                    }}
+                  />
+                </Box>
+              )}
+              {isOpen && sessions.length === 0 && (
+                <Box paddingX={2}>
+                  <Text italic size="caption" color={C.muted}>
+                    No sessions in this folder
+                  </Text>
+                </Box>
+              )}
+              {isOpen &&
+                sessions.map(s => (
+                  <Box key={`row-${s.id}`} paddingX={1} hover={{ backgroundColor: C.raised }}>
+                    <Button key={`s-${s.id}`} plain onPress={() => update($, selected, list => toggle(list, s.id))}>
+                      <Text color={sel.includes(s.id) ? C.accent : C.muted}>{sel.includes(s.id) ? '☑' : '☐'}</Text>{' '}
+                      <Text color={C.text}>{s.title}</Text>{' '}
+                      {s.isRunning ? (
+                        <Text mono size="caption" color={C.green}>
+                          ● running{' '}
+                        </Text>
+                      ) : null}
+                      <Text mono size="caption" color={isOld(s) ? C.amber : C.muted}>
+                        {ago(s.lastActivityAt)}
+                      </Text>
+                    </Button>
+                  </Box>
+                ))}
             </Box>
           )
         })}
       </Box>
     )
   })
+
 }

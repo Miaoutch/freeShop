@@ -2,10 +2,11 @@
 
 A pane for the Claude desktop app that helps you keep a long list of sessions tidy. It shows every session grouped by sidebar folder, and lets you:
 
-- create, rename and delete sidebar folders;
+- create, rename and delete sidebar folders, and fold or unfold each one;
 - search sessions by title;
-- select sessions one by one, by folder, all at once, or "idle for 7 days";
-- move the selection to a folder, or archive it in one click.
+- select sessions one by one, all at once, or only those idle for more than 7 days;
+- move the selection to a folder (or a new one), rename a single session, or archive the selection after a confirmation;
+- press Escape to clear the selection, and again to close the pane.
 
 ![Sidebar organizer pane](preview.png)
 
@@ -16,11 +17,11 @@ A pane for the Claude desktop app that helps you keep a long list of sessions ti
 /plugin install sidebar-organizer@freeshop
 ```
 
-Then type `/organizer` in a desktop app session to open the pane, and press **Refresh**.
+Then type `/organizer` in a desktop app session to open the pane. It loads your sessions on opening; ↻ reloads them.
 
 ## What it touches
 
-- It calls the desktop app's own sidebar and session tools (`ccd_sidebar` to list, create, rename and delete folders and move sessions; `ccd_session_mgmt` to list and archive sessions). Archiving is reversible from the app's archive.
+- It calls the desktop app's own sidebar and session tools (`ccd_sidebar` to list, create, rename and delete folders and move sessions; `ccd_session_mgmt` to list, rename and archive sessions). Archiving is reversible from the app's archive.
 - It uses no network, reads no files and starts no process.
 - It only works in the Claude desktop app. In a terminal session the command opens nothing useful, because those tools are not there.
 
