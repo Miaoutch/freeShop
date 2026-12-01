@@ -1,0 +1,20 @@
+{
+  "name": "sidebar-organizer",
+  "version": "0.1.0-beta",
+  "description": "A pane to sort Claude desktop sessions into sidebar folders, search them and archive them in bulk (beta).",
+  "author": {
+    "name": "Miaoutch",
+    "url": "https://github.com/Miaoutch"
+  },
+  "license": "MIT",
+  "keywords": [
+    "sidebar",
+    "sessions",
+    "pane",
+    "desktop"
+  ],
+  "types": "./types/index.d.ts",
+  "network": {
+    "hosts": []
+  }
+}

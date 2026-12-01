@@ -1,0 +1,19 @@
+{
+  "name": "freeshop",
+  "owner": { "name": "Miaoutch", "url": "https://github.com/Miaoutch" },
+  "metadata": {
+    "description": "freeShop: free, community-made mods for Claude Code (themes, panes, commands, hooks).",
+    "version": "0.1.0"
+  },
+  "plugins": [
+    {
+      "name": "sidebar-organizer",
+      "source": "./mods/sidebar-organizer",
+      "description": "A pane to sort Claude desktop sessions into sidebar folders, search them and archive them in bulk (beta).",
+      "version": "0.1.0-beta",
+      "author": { "name": "Miaoutch" },
+      "category": "productivity",
+      "keywords": ["sidebar", "sessions", "pane", "desktop"]
+    }
+  ]
+}

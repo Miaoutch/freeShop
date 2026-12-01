@@ -1,0 +1,48 @@
+name: Submit a mod
+description: Propose a mod for freeShop, one you will build or an idea for someone else.
+title: "[Mod] "
+labels: ["mod idea"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks! Ready to build it? Follow [CONTRIBUTING.md](https://github.com/Miaoutch/freeShop/blob/main/CONTRIBUTING.md) and open a pull request directly. This form is for ideas and for asking before you start.
+  - type: input
+    id: name
+    attributes:
+      label: Mod name
+      description: Lowercase-kebab-case, for example `ocean-theme`.
+      placeholder: ocean-theme
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind of mod
+      options: [Theme, Pane, Slash command, Status line, Hook, Other]
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What does it do?
+      description: What the user sees, and why it's useful or fun.
+    validations:
+      required: true
+  - type: textarea
+    id: preview
+    attributes:
+      label: Sketch or preview
+      description: A screenshot, mock-up or GIF if you have one.
+  - type: textarea
+    id: touches
+    attributes:
+      label: What will it need to touch?
+      description: Files, tools, commands... freeShop mods never use the network.
+  - type: dropdown
+    id: build
+    attributes:
+      label: Will you build it?
+      options: ["Yes, I'm on it", "I'd like help", "No, it's an idea for someone else"]
+    validations:
+      required: true

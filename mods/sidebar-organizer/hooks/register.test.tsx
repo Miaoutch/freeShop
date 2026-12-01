@@ -1,0 +1,69 @@
+import { expect, test } from 'claude-code/testing'
+
+const PANE = {
+  plugin: 'sidebar-organizer',
+  component: 'Pane',
+  requestId: 'sidebar-organizer',
+  props: {
+    title: 'Sidebar organizer',
+    isFocused: false,
+    bodyColumns: 60,
+    placement: 'dock',
+    scroll: { offset: 0, bodyRows: 40 },
+    view: {},
+  },
+} as const
+
+const GROUPS = [{ id: 'g1', name: 'Clients' }]
+const SESSIONS = [
+  { sessionId: 's1', title: 'Quote for Acme', lastActivityAt: new Date().toISOString(), group: { id: 'g1' } },
+  { sessionId: 's2', title: 'Bot experiments', lastActivityAt: new Date().toISOString(), group: null },
+]
+
+test('the pane lists folders and sessions, and selection drives move and archive', async ($, on) => {
+  const calls: { tool: string; args: unknown }[] = []
+  on('command.register', () => ({ value: { command: 'organizer' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('mcp.call', (_, e) => {
+    const { tool, args } = e as unknown as { tool: string; args: unknown }
+    calls.push({ tool, args })
+    const body = tool === 'list_groups' ? GROUPS : tool === 'list_sessions' ? SESSIONS : { ok: true }
+    return { value: { content: [{ type: 'text', text: JSON.stringify(body) }], isError: false } }
+  })
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.command.run({ command: 'organizer', args: '' } as never)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'refresh' } as never)
+
+  expect((await ui.find({ type: 'Text', text: /Clients/ }))?.text).toContain('Clients')
+  expect((await ui.find({ type: 'Button', key: 's-s1' } as never))?.text).toContain('Quote for Acme')
+
+  await ui.press({ key: 's-s2' } as never)
+  expect((await ui.find({ type: 'Text', text: /selected/ }))?.text).toContain('1 selected')
+
+  await ui.select({ key: 'move-to', value: 'g1' } as never)
+  const move = calls.find(c => c.tool === 'move_sessions')
+  expect(move?.args).toEqual({ session_ids: ['s2'], group_id: 'g1' })
+
+  await ui.press({ key: 's-s1' } as never)
+  await ui.press({ key: 'archive' } as never)
+  expect(calls.some(c => c.tool === 'archive_session')).toBe(true)
+
+  await ui.press({ key: 'sel-all' } as never)
+  expect((await ui.find({ type: 'Text', text: /selected/ }))?.text).toContain('2 selected')
+  await ui.press({ key: 'sel-invert' } as never)
+  expect((await ui.find({ type: 'Text', text: /selected/ }))?.text).toContain('0 selected')
+
+  await ui.input({ key: 'filter', text: 'acme', kind: 'change' } as never)
+  expect(await ui.find({ type: 'Button', key: 's-s2' } as never)).toBeFalsy()
+  expect(await ui.find({ type: 'Button', key: 's-s1' } as never)).toBeTruthy()
+
+  await ui.press({ key: 'ren-g1' } as never)
+  await ui.input({ key: 'ren-input-g1', text: 'Key clients' } as never)
+  const ren = calls.find(c => c.tool === 'rename_group')
+  expect(ren?.args).toEqual({ group_id: 'g1', name: 'Key clients' })
+  await ui.unmount()
+})

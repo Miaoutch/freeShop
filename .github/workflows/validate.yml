@@ -1,0 +1,35 @@
+name: Validate freeShop
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install the Claude Code CLI (used only for offline checks, no login)
+        run: npm install -g @anthropic-ai/claude-code
+
+      - name: Check marketplace.json, every mod, preview and safety rules
+        run: node scripts/validate.mjs
+
+      - name: Run each mod's tests
+        run: |
+          for dir in mods/*/; do
+            if find "$dir" -name '*.test.ts' -o -name '*.test.tsx' | grep -q .; then
+              echo "::group::tests in $dir"
+              claude plugin test "$dir"
+              echo "::endgroup::"
+            fi
+          done

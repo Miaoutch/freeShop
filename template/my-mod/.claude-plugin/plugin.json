@@ -1,0 +1,9 @@
+{
+  "name": "my-mod",
+  "version": "0.1.0",
+  "description": "One line that says what your mod does.",
+  "author": { "name": "your-github-username", "url": "https://github.com/your-github-username" },
+  "license": "MIT",
+  "keywords": ["example"],
+  "network": { "hosts": [] }
+}
