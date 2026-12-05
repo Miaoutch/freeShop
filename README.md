@@ -27,7 +27,7 @@ To get new mods and updates later: `/plugin marketplace update freeshop`.
 
 | Mod | What it does | Works in |
 | --- | --- | --- |
-| [**sidebar-organizer**](mods/sidebar-organizer) `beta`<br><img src="mods/sidebar-organizer/preview.png" alt="Sidebar organizer pane listing sessions grouped by folder" width="360"> | A pane to sort your sessions into sidebar folders, search them, and archive old ones in bulk. Open it with `/organizer`. | Desktop app |
+| [**sidebar-organizer**](mods/sidebar-organizer) `beta`<br><img src="mods/sidebar-organizer/preview.png" alt="Sidebar organizer pane listing sessions grouped by folder" width="360"> | A pane to sort your sessions into sidebar folders, search them, and archive or delete old ones in bulk. Open it with `/organizer`. | Desktop app |
 | **Your mod here** | A theme, a pane, a command, a sound… [Add it in 10 minutes](CONTRIBUTING.md). | |
 
 ## Add your mod
