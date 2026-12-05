@@ -1,0 +1,10 @@
+{
+  "name": "secret-shield",
+  "version": "0.1.0",
+  "description": "Stops Claude from writing API keys, tokens and private keys into your files or shell commands.",
+  "author": { "name": "Miaoutch", "url": "https://github.com/Miaoutch" },
+  "contributors": [{ "name": "damientoutain", "url": "https://github.com/damientoutain" }],
+  "license": "MIT",
+  "keywords": ["security", "secrets", "api-keys", "hook"],
+  "network": { "hosts": [] }
+}

@@ -14,6 +14,15 @@
       "author": { "name": "Miaoutch" },
       "category": "productivity",
       "keywords": ["sidebar", "sessions", "pane", "desktop"]
+    },
+    {
+      "name": "secret-shield",
+      "source": "./mods/secret-shield",
+      "description": "Stops Claude from writing API keys, tokens and private keys into your files or shell commands.",
+      "version": "0.1.0",
+      "author": { "name": "Miaoutch" },
+      "category": "hook",
+      "keywords": ["security", "secrets", "api-keys", "hook"]
     }
   ]
 }
