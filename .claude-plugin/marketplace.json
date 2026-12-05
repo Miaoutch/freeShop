@@ -23,6 +23,15 @@
       "author": { "name": "Miaoutch" },
       "category": "hook",
       "keywords": ["security", "secrets", "api-keys", "hook"]
+    },
+    {
+      "name": "side-panel",
+      "source": "./mods/side-panel",
+      "description": "A pane beside the chat: Claude usage rings and which limit comes first, the context, what the chat used, and a live card per helper agent, with optional ChatGPT and Gemini rings.",
+      "version": "0.1.0",
+      "author": { "name": "cyril12E" },
+      "category": "pane",
+      "keywords": ["pane", "usage", "context", "agents", "extended"]
     }
   ]
 }

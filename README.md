@@ -30,6 +30,7 @@ To get new mods and updates later: `/plugin marketplace update freeshop`.
 | --- | --- | --- | --- |
 | [**sidebar-organizer**](mods/sidebar-organizer) `beta`<br><img src="mods/sidebar-organizer/preview.png" alt="Sidebar organizer pane listing sessions grouped by folder" width="360"> | A pane to sort your sessions into sidebar folders, search them, and archive or delete old ones in bulk. Open it with `/organizer`. | Desktop app | Sandboxed |
 | [**secret-shield**](mods/secret-shield)<br><img src="mods/secret-shield/preview.png" alt="Secret Shield refusing a Write that contains a GitHub token" width="360"> | Blocks Claude from writing API keys, tokens and private keys into files or shell commands. Nothing to set up. | Terminal and desktop app | Sandboxed |
+| [**side-panel**](mods/side-panel)<br><img src="mods/side-panel/preview.png" alt="Side Panel showing Claude, ChatGPT and Gemini usage rings and helper cards" width="360"> | A pane beside the chat: Claude usage rings and which limit comes first, the context, what the chat used, and a live card per helper agent. Optional ChatGPT and Gemini rings. Open it with `/side-panel`. | Desktop app | Extended |
 | **Your mod here** | A theme, a pane, a command, a sound, a panel that talks to other AIs… [Add it in 10 minutes](CONTRIBUTING.md). | | |
 
 **Sandboxed** mods change only Claude Code itself. **Extended** mods also use the internet, run programs or call an AI: read their Permissions section before installing.

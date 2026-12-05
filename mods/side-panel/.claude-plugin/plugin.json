@@ -1,0 +1,64 @@
+{
+  "name": "side-panel",
+  "displayName": "Side Panel",
+  "version": "0.1.0",
+  "description": "A panel beside the chat: Claude usage rings and which limit comes first, the context, what the chat used, and one live card per helper agent, with optional ChatGPT and Gemini usage rings.",
+  "author": {
+    "name": "cyril12E",
+    "url": "https://github.com/cyril12E"
+  },
+  "license": "MIT",
+  "keywords": [
+    "pane",
+    "usage",
+    "context",
+    "agents",
+    "extended"
+  ],
+  "types": "./types/index.d.ts",
+  "network": {
+    "hosts": [
+      "127.0.0.1:8791",
+      "raw.githubusercontent.com",
+      "api.anthropic.com"
+    ]
+  },
+  "userConfig": {
+    "chatgpt": {
+      "type": "boolean",
+      "title": "ChatGPT usage rings",
+      "description": "Show ChatGPT usage read from ClaudeRipple running on this computer (http://127.0.0.1:8791). Off by default.",
+      "default": false
+    },
+    "gemini": {
+      "type": "boolean",
+      "title": "Gemini usage rings",
+      "description": "Run the Antigravity CLI (agy -p /usage) every few minutes to show your Gemini usage, and name Gemini calls on the helper cards. Off by default.",
+      "default": false
+    },
+    "aiEta": {
+      "type": "boolean",
+      "title": "Time estimates by Claude",
+      "description": "Ask Claude for the minutes left on the task list. Each estimate is a small model call billed to your plan. Off: a local formula only.",
+      "default": false
+    },
+    "fableSwitch": {
+      "type": "boolean",
+      "title": "Move to Opus when Fable is used up",
+      "description": "When the Fable weekly limit is reached, switch this chat to Opus with /model, and back when Fable resets. Off by default.",
+      "default": false
+    },
+    "autoSave": {
+      "type": "boolean",
+      "title": "Ask for /handoff near a limit",
+      "description": "At 95% of a usage window, tell Claude to run your /handoff command (only if you have one). Off by default.",
+      "default": false
+    },
+    "compactTool": {
+      "type": "boolean",
+      "title": "Let Claude compact the chat",
+      "description": "Add a compact tool Claude can call to compact this chat at a good moment, once its context is 90% full. A compaction is a model call. Off by default; the panel's own Compact button works either way.",
+      "default": false
+    }
+  }
+}
