@@ -28,8 +28,14 @@ type Agent = { id: string; description: string; type: string; status: string }
 
 const slash = (p: string) => p.replace(/\\/g, '/')
 
-const keyOf = (files: Record<string, string>, path: string) =>
-  path in files ? path : Object.keys(files).find(k => k.startsWith('*') && slash(path).endsWith(k.slice(1)))
+// On Mac and Linux a Windows path such as C:\Users\user\a.md is not absolute, so the engine puts the mod's
+// folder in front of it before a hook sees it. unresolved() cuts that folder off again, so the Windows paths in
+// these tests work the same on every system.
+const unresolved = (path: string) => path.replace(/^.*?[\\/](?=[A-Za-z]:[\\/])/, '')
+const keyOf = (files: Record<string, string>, given: string) => {
+  const path = unresolved(given)
+  return path in files ? path : Object.keys(files).find(k => k.startsWith('*') && slash(path).endsWith(k.slice(1)))
+}
 
 let specs: { isDeferred?: boolean }[] = []
 
@@ -176,7 +182,7 @@ function rig(on: On, files: Record<string, string>, store: Record<string, unknow
   on('fs.read', async ($, e) => ({ value: files[keyOf(files, (e as { path: string }).path) ?? ''] ?? '' }) as never)
   on('fs.write', async ($, e) => {
     const { path, text } = e as { path: string; text: string }
-    files[path] = text
+    files[unresolved(path)] = text
     return { value: undefined } as never
   })
 
@@ -3730,6 +3736,7 @@ async function saveChat(
     turns?: { account: string; ago: number } | null
     sharedWeek?: number
     noAccount?: boolean
+    windows?: boolean
   } = {},
 ) {
   const files: Record<string, string> = {}
@@ -3749,7 +3756,7 @@ async function saveChat(
   }
   const turns = opts.turns === undefined ? (reply === null ? null : { account: 'acct-1', ago: reply }) : opts.turns
   if (turns) files[TURNS_SEED] = JSON.stringify({ account: turns.account, at: clock.now() - turns.ago })
-  mock.env(on, opts.noAccount ? {} : { CLAUDE_CODE_ACCOUNT_UUID: 'acct-1' })
+  mock.env(on, { ...(opts.noAccount ? {} : { CLAUDE_CODE_ACCOUNT_UUID: 'acct-1' }), ...(opts.windows ? { USERPROFILE: HOME_WIN } : {}) })
   on('session.measure', async ($, e) => ({ changed: (e as { changed: string[] }).changed }) as never)
 
   const runs: { command: string; args: string }[] = []
@@ -5243,7 +5250,7 @@ async function fableChat(
   $: Engine,
   on: On,
   surface: 'desktop' | 'terminal',
-  opts: { model?: string; fable?: number | null; noApp?: boolean; mark?: object; shared?: object; testVar?: boolean; refuse?: boolean } = {},
+  opts: { model?: string; fable?: number | null; noApp?: boolean; mark?: object; shared?: object; testVar?: boolean; refuse?: boolean; windows?: boolean } = {},
 ) {
   const files: Record<string, string> = {}
   const base = rig(on, files)
@@ -5255,7 +5262,7 @@ async function fableChat(
   ].join('\n')
   if (opts.mark) files[`*${FABLE_MARK_END}`] = JSON.stringify(opts.mark)
   if (opts.shared) files[`*${FABLE_SHARED_END}`] = JSON.stringify(opts.shared)
-  mock.env(on, { CLAUDE_CODE_ACCOUNT_UUID: 'acct-1', ...(opts.testVar ? { SIDE_PANEL_FABLE_TEST: '1' } : {}) })
+  mock.env(on, { CLAUDE_CODE_ACCOUNT_UUID: 'acct-1', ...(opts.testVar ? { SIDE_PANEL_FABLE_TEST: '1' } : {}), ...(opts.windows ? { USERPROFILE: HOME_WIN } : {}) })
   on('session.measure', async ($, e) => ({ changed: (e as { changed: string[] }).changed }) as never)
   const chat = { model: opts.model ?? 'claude-fable-5-2' }
   on('session.model', async () => ({ value: chat.model }) as never)
@@ -5763,7 +5770,7 @@ test('Gemini visibility follows agy answers, including recovery on the normal re
   const group = { name: 'Gemini Models', buckets: [{ window: '5h', remaining_fraction: 0.63 }] }
   let answer = { status: 'FAILED', command: { data: { groups: [group] } } }
   let calls = 0
-  const t = await fableChat($, on, 'desktop', { model: 'claude-opus-5-5' })
+  const t = await fableChat($, on, 'desktop', { model: 'claude-opus-5-5', windows: true })
   t.agy.usage = () => { calls++; return answer }
   const v = await mountPane($, 'desktop', 44)
   const labels = async () => (await textsOf(v)).filter(s => s.startsWith('Gemini'))
@@ -5833,7 +5840,7 @@ test('each Gemini usage refresh keeps the last authenticated email from the newe
   const names = ['cli-20261130_120000.log', 'cli-20261129_220000.log']
   on('fs.list', async ($, e, next) => slash(e.path).endsWith(dir)
     ? { value: names.map(name => ({ name, kind: 'file', size: 1, mtimeMs: 1, isLink: false })) } as never : next(e))
-  const t = await fableChat($, on, 'desktop')
+  const t = await fableChat($, on, 'desktop', { windows: true })
   t.agy.usage = () => ({ status: 'SUCCESS', command: { data: { groups: [{ name: 'Other', buckets: [{}] }] } } })
   const login = (email: string) => `I1130 10:15:27.650796 1 server_oauth.go:226] OAuth: authenticated successfully as ${email}`
   t.files['*/AppData/Local/agy/bin/agy.exe'] = ''
@@ -5887,7 +5894,7 @@ for (const kind of ['5h', 'weekly'] as const) {
   test(`Gemini ${name} uses the bucket's actual ${line}% stop line once per reset`, { timeoutMs: 30000 }, async ($, on) => {
     let remaining = (100 - line + 0.1) / 100
     let reset = 0
-    const t = await saveChat($, on, 'desktop')
+    const t = await saveChat($, on, 'desktop', { windows: true })
     t.agy.usage = () => {
       const buckets = [{ window: kind, remaining_fraction: remaining, reset_time: new Date(reset).toISOString() }]
       return { status: 'SUCCESS', command: { data: { groups: [{ name: 'Gemini Models', buckets }] } } }
@@ -5996,7 +6003,7 @@ test('ChatGPT and Gemini reset times drifting within 10 minutes stay the same sa
     const list = [{ id: 'acct', quota: { rate_limits: { primary: { window_minutes: 300, used_percent: 95, reset_at: gptReset / 1000 } } } }]
     return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ chatgpt: { accounts: { 'chatgpt-subscription': list } } }) } } as never
   })
-  const t = await saveChat($, on, 'desktop')
+  const t = await saveChat($, on, 'desktop', { windows: true })
   gptReset = t.resetsAt
   gemReset = t.resetsAt
   t.files['*/AppData/Local/agy/bin/agy.exe'] = ''
@@ -6034,6 +6041,7 @@ test('missing agy.exe records a failure with retry spacing and applies the hide-
     },
   })
   const { clock } = rig(on, files)
+  mock.env(on, { USERPROFILE: HOME_WIN })
   await $.session.start({ source: 'startup', cwd: '/Users/user/vault', surface: 'desktop', isInteractive: true } as never)
   await clock.settle()
   const v = await mountPane($, 'desktop', 44)
@@ -6074,7 +6082,7 @@ test('geminiEmail scans at most 5 newest logs and keeps the previous email when 
   ]
   on('fs.list', async ($, e, next) => slash(e.path).endsWith(dir)
     ? { value: names.map(name => ({ name, kind: 'file', size: 1, mtimeMs: 1, isLink: false })) } as never : next(e))
-  const t = await fableChat($, on, 'desktop')
+  const t = await fableChat($, on, 'desktop', { windows: true })
   t.agy.usage = () => ({ status: 'SUCCESS', command: { data: { groups: [{ name: 'Other', buckets: [{}] }] } } })
   const login = (email: string) => `I1130 10:15:27.650796 1 server_oauth.go:226] OAuth: authenticated successfully as ${email}`
   t.files['*/AppData/Local/agy/bin/agy.exe'] = ''
@@ -6901,7 +6909,7 @@ test('the top card at 44 columns for the picture: Claude 2% / 0% / 0%, the API c
   const v = await mountPane($, 'desktop', 44)
   try {
     await clock.settle()
-    expect(await usageCells(v, 'five_hour'), 'Claude 5h').toEqual(['5h session', '2%', '10:00 PM'])
+    expect(await usageCells(v, 'five_hour'), 'Claude 5h, in local time').toEqual(['5h session', '2%', clockText(new Date(fiveEnd))])
     expect(await usageCells(v, 'api')).toEqual(['API credit', '$399 left', '09/12'])
     expect((await rowCells(v, 0))?.[0] ?? '', 'By model: the API agents row (the dearest)').toBe('Opus 5.5 · API · agents')
     expect(keyedIn(await treeOf(v), 'top'), 'the top card is drawn').toBeDefined()
