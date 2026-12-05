@@ -27,6 +27,6 @@ Then type `/organizer` in a desktop app session to open the pane. It loads your 
 
 ## Status
 
-This is a beta: it works, but expect rough edges. Ideas and bug reports are welcome in the [issues](https://github.com/Miaoutch/freeShop/issues).
+This is a beta: it works, but expect rough edges. With a long list of sessions, the app may refuse to send all 200 at once; the pane then loads the most recent ones that fit and says so above the list. Ideas and bug reports are welcome in the [issues](https://github.com/Miaoutch/freeShop/issues).
 
 Author: [Miaoutch](https://github.com/Miaoutch). License: MIT.

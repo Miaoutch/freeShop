@@ -1,6 +1,6 @@
 {
   "name": "sidebar-organizer",
-  "version": "0.1.0-beta",
+  "version": "0.1.1-beta",
   "description": "A pane to sort Claude desktop sessions into sidebar folders, search them and archive them in bulk (beta).",
   "author": {
     "name": "Miaoutch",

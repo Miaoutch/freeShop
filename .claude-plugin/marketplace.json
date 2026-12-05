@@ -10,7 +10,7 @@
       "name": "sidebar-organizer",
       "source": "./mods/sidebar-organizer",
       "description": "A pane to sort Claude desktop sessions into sidebar folders, search them and archive them in bulk (beta).",
-      "version": "0.1.0-beta",
+      "version": "0.1.1-beta",
       "author": { "name": "Miaoutch" },
       "category": "productivity",
       "keywords": ["sidebar", "sessions", "pane", "desktop"]

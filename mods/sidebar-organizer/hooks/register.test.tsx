@@ -78,3 +78,58 @@ test('the pane lists folders and sessions, and selection drives move and archive
   expect(calls.find(c => c.tool === 'delete_group')?.args).toEqual({ group_id: 'g1' })
   await ui.unmount()
 })
+
+test('a session list too long for one answer is loaded in a smaller batch', async ($, on) => {
+  const many = Array.from({ length: 120 }, (_, n) => ({
+    sessionId: `s${n}`,
+    title: `Session ${n}`,
+    lastActivityAt: new Date().toISOString(),
+    group: null,
+  }))
+  const limits: number[] = []
+  on('command.register', () => ({ value: { command: 'organizer' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('mcp.call', (_, e) => {
+    const { tool, args } = e as unknown as { tool: string; args: { limit?: number } }
+    if (tool === 'list_groups') return { value: { content: [{ type: 'text', text: '[]' }], isError: false } }
+    const limit = args.limit ?? 20
+    limits.push(limit)
+    // Like the real app: past the size cap, a note replaces the list.
+    const text =
+      limit > 80
+        ? 'Error: result (50,181 characters across 1,800 lines) exceeds maximum allowed tokens. Output has been saved to /tmp/x.txt.'
+        : JSON.stringify(many.slice(0, limit))
+    return { value: { content: [{ type: 'text', text }], isError: false } }
+  })
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.command.run({ command: 'organizer', args: '' } as never)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'refresh' } as never)
+
+  expect(limits[0]).toBe(200)
+  expect(limits[limits.length - 1]).toBeLessThanOrEqual(80)
+  expect(await ui.find({ type: 'Button', key: 's-s0' } as never)).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: /most recent/ }))?.text).toContain('most recent')
+  await ui.unmount()
+})
+
+test('an unreadable session list shows an error instead of an empty pane', async ($, on) => {
+  on('command.register', () => ({ value: { command: 'organizer' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('mcp.call', (_, e) => {
+    const { tool } = e as unknown as { tool: string }
+    const text = tool === 'list_groups' ? '[]' : 'Something went wrong'
+    return { value: { content: [{ type: 'text', text }], isError: false } }
+  })
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.command.run({ command: 'organizer', args: '' } as never)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'refresh' } as never)
+
+  expect((await ui.find({ type: 'Text', text: /Error/ }))?.text).toContain('Something went wrong')
+  await ui.unmount()
+})
