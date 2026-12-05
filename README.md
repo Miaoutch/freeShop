@@ -6,12 +6,27 @@
 - **Clear about what each mod does.** Most mods are sandboxed. Mods that use the internet, run programs or call an AI are welcome too, but they're labelled **Extended** and must say what they do with it. Every mod is checked automatically and read by a maintainer before it is merged ([security policy](SECURITY.md)).
 - **Made by the community.** Your first mod can be live in under 10 minutes. [Start here](CONTRIBUTING.md).
 
+## Featured mod: Side Panel
+
+<a href="mods/side-panel"><img src="mods/side-panel/preview.png" alt="Side Panel showing Claude, ChatGPT and Gemini usage rings and a live card per helper agent" width="240" align="right"></a>
+
+[**Side Panel**](mods/side-panel), by [cyril12E](https://github.com/cyril12E), keeps a pane open beside the chat in the desktop app. It shows your Claude usage rings and which limit you will reach first, how full the context is, what the chat has cost so far, and a live card for each helper agent while it works. ChatGPT and Gemini usage rings are optional.
+
+```
+/plugin install side-panel@freeshop
+```
+
+Type `/side-panel` to open it. It is an extended mod, and its optional extras stay off until you turn them on. Its [Permissions section](mods/side-panel/README.md#permissions) lists everything it does.
+
+<br clear="right">
+
 ## Install
 
 In a Claude Code terminal session, add freeShop once, then install any mod by name:
 
 ```
 /plugin marketplace add Miaoutch/freeShop
+/plugin install side-panel@freeshop
 /plugin install sidebar-organizer@freeshop
 /plugin install secret-shield@freeshop
 ```
@@ -28,9 +43,9 @@ To get new mods and updates later: `/plugin marketplace update freeshop`.
 
 | Mod | What it does | Works in | Permissions |
 | --- | --- | --- | --- |
+| [**side-panel**](mods/side-panel) `featured`<br><img src="mods/side-panel/preview.png" alt="Side Panel showing Claude, ChatGPT and Gemini usage rings and helper cards" width="200"> | A pane beside the chat: Claude usage rings and which limit comes first, the context, what the chat used, and a live card per helper agent. Optional ChatGPT and Gemini rings. Open it with `/side-panel`. By [cyril12E](https://github.com/cyril12E). | Desktop app | Extended |
 | [**sidebar-organizer**](mods/sidebar-organizer) `beta`<br><img src="mods/sidebar-organizer/preview.png" alt="Sidebar organizer pane listing sessions grouped by folder" width="360"> | A pane to sort your sessions into sidebar folders, search them, and archive or delete old ones in bulk. Open it with `/organizer`. | Desktop app | Sandboxed |
 | [**secret-shield**](mods/secret-shield)<br><img src="mods/secret-shield/preview.png" alt="Secret Shield refusing a Write that contains a GitHub token" width="360"> | Blocks Claude from writing API keys, tokens and private keys into files or shell commands. Nothing to set up. | Terminal and desktop app | Sandboxed |
-| [**side-panel**](mods/side-panel)<br><img src="mods/side-panel/preview.png" alt="Side Panel showing Claude, ChatGPT and Gemini usage rings and helper cards" width="360"> | A pane beside the chat: Claude usage rings and which limit comes first, the context, what the chat used, and a live card per helper agent. Optional ChatGPT and Gemini rings. Open it with `/side-panel`. | Desktop app | Extended |
 | **Your mod here** | A theme, a pane, a command, a sound, a panel that talks to other AIs… [Add it in 10 minutes](CONTRIBUTING.md). | | |
 
 **Sandboxed** mods change only Claude Code itself. **Extended** mods also use the internet, run programs or call an AI: read their Permissions section before installing.
