@@ -32,6 +32,15 @@
       "author": { "name": "cyril12E" },
       "category": "pane",
       "keywords": ["pane", "usage", "context", "agents", "extended"]
+    },
+    {
+      "name": "always-language",
+      "source": "./mods/always-language",
+      "description": "Makes Claude always answer you in your language (French by default) while code, identifiers and commit messages stay as they are.",
+      "version": "0.1.0",
+      "author": { "name": "Miaoutch" },
+      "category": "hook",
+      "keywords": ["language", "french", "system-prompt", "i18n"]
     }
   ]
 }
