@@ -1,0 +1,17 @@
+{
+  "name": "always-language",
+  "version": "0.1.0",
+  "description": "Makes Claude always answer you in your language (French by default) while code, identifiers and commit messages stay as they are.",
+  "author": { "name": "Miaoutch", "url": "https://github.com/Miaoutch" },
+  "license": "MIT",
+  "keywords": ["language", "french", "system-prompt", "i18n"],
+  "network": { "hosts": [] },
+  "userConfig": {
+    "language": {
+      "type": "string",
+      "title": "Language",
+      "description": "The language Claude should always answer you in (a name, e.g. French, Spanish, Japanese).",
+      "default": "French"
+    }
+  }
+}
