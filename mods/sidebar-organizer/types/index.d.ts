@@ -5,6 +5,9 @@ export type Session = {
   folderId: string | null
   lastActivityAt: string
   isRunning: boolean
+  pinned?: boolean
+  // The project (folder name) the session runs in, as the sidebar groups them.
+  project?: string
 }
 export type Data = { folders: Folder[]; sessions: Session[]; loadedAt: string }
 
@@ -14,13 +17,13 @@ declare module 'claude-code' {
       data: Shaped<Data>
       selected: Shaped<string[]>
       status: Shaped<string>
-      newFolder: Shaped<string>
       filter: Shaped<string>
-      renaming: Shaped<string>
       collapsed: Shaped<string[]>
       menuFolder: Shaped<string>
       dialogMode: Shaped<string>
       barMode: Shaped<string>
+      groupOrder: Shaped<string[]>
+      movingGroup: Shaped<string>
     }
   }
 }

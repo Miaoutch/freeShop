@@ -14,14 +14,37 @@ const data = atom({ plugin: 'sidebar-organizer', key: 'data' } as const, { folde
 })
 const selected = atom({ plugin: 'sidebar-organizer', key: 'selected' } as const, [] as string[], { shape: 'selected-1' })
 const status = atom({ plugin: 'sidebar-organizer', key: 'status' } as const, '', { shape: 'status-1' })
-const newFolder = atom({ plugin: 'sidebar-organizer', key: 'newFolder' } as const, '', { shape: 'newFolder-1' })
 const filter = atom({ plugin: 'sidebar-organizer', key: 'filter' } as const, '', { shape: 'filter-1' })
-const renaming = atom({ plugin: 'sidebar-organizer', key: 'renaming' } as const, '', { shape: 'renaming-1' })
 const collapsed = atom({ plugin: 'sidebar-organizer', key: 'collapsed' } as const, [] as string[], { shape: 'collapsed-1' })
 // Folder whose action dialog is open ('' none), and what the dialog or bottom bar is asking for.
 const menuFolder = atom({ plugin: 'sidebar-organizer', key: 'menuFolder' } as const, '', { shape: 'menuFolder-1' })
 const dialogMode = atom({ plugin: 'sidebar-organizer', key: 'dialogMode' } as const, '', { shape: 'dialogMode-1' })
 const barMode = atom({ plugin: 'sidebar-organizer', key: 'barMode' } as const, '', { shape: 'barMode-1' })
+// The order the person gave the groups (folder ids and project:<name>), and the group selected to move.
+// The order is also kept in $.store so it outlasts the session.
+const groupOrder = atom({ plugin: 'sidebar-organizer', key: 'groupOrder' } as const, [] as string[], { shape: 'groupOrder-1' })
+const movingGroup = atom({ plugin: 'sidebar-organizer', key: 'movingGroup' } as const, '', { shape: 'movingGroup-1' })
+const ORDER_KEY = 'groupOrder'
+
+// Moves one group among the groups as drawn, then saves the whole order.
+async function moveGroup($: Engine, keys: string[], key: string, to: 'up' | 'down' | 'top') {
+  const i = keys.indexOf(key)
+  if (i < 0) return
+  const j = to === 'top' ? 0 : to === 'up' ? Math.max(0, i - 1) : Math.min(keys.length - 1, i + 1)
+  if (i === j) return
+  const next = keys.filter(k => k !== key)
+  next.splice(j, 0, key)
+  await update($, groupOrder, () => next)
+  try {
+    await $.store.set(ORDER_KEY, next)
+  } catch {
+    await setStatus($, 'The new order could not be saved: it lasts until this session ends')
+  }
+}
+
+const LIMIT = 200
+// True while a batch action runs, so a second click does not start it twice.
+let busy = false
 
 // Calls one of the desktop app's own tools (sidebar, sessions) and returns its text.
 async function ccd($: Engine, server: string, tool: string, args: Record<string, unknown> = {}): Promise<string> {
@@ -57,10 +80,19 @@ type SessionRow = {
   title?: string
   lastActivityAt?: string
   isRunning?: boolean
+  pinned?: boolean
+  cwd?: string
   group?: { id: string } | null
 }
 
-const LIMIT = 200
+// The sidebar groups sessions by project: the folder the session runs in. The app's throwaway
+// scratch folders are all shown as one "Scratch" project.
+function projectOf(cwd: string | undefined): string {
+  if (!cwd) return ''
+  if (cwd.includes('/scratch-workspaces/')) return 'Scratch'
+  return cwd.replace(/\/+$/, '').split('/').pop() ?? ''
+}
+
 const MIN_LIMIT = 10
 
 // Each answer from the app is capped in size. With many sessions, list_sessions sends a short
@@ -88,6 +120,8 @@ async function refresh($: Engine) {
       folderId: s.group?.id ?? null,
       lastActivityAt: s.lastActivityAt ?? '',
       isRunning: !!s.isRunning,
+      pinned: !!s.pinned,
+      project: projectOf(s.cwd),
     }))
     await update($, data, () => ({ folders, sessions, loadedAt: new Date().toISOString() }))
     const ids = new Set(sessions.map(s => s.id))
@@ -96,7 +130,9 @@ async function refresh($: Engine) {
       $,
       limit < LIMIT
         ? `Showing the ${sessions.length} most recent sessions: the full list is too long for the app to send at once`
-        : `${sessions.length} sessions, ${folders.length} folders`,
+        : sessions.length >= LIMIT
+          ? `Showing the ${LIMIT} most recent sessions only`
+          : '',
     )
   } catch (err) {
     await setStatus($, `Error: ${(err as Error).message}`)
@@ -108,7 +144,6 @@ async function createFolder($: Engine, name: string) {
   if (!clean) return
   try {
     await ccd($, 'ccd_sidebar', 'create_group', { name: clean })
-    await update($, newFolder, () => '')
     await refresh($)
     await setStatus($, `Folder “${clean}” created`)
   } catch (err) {
@@ -117,8 +152,10 @@ async function createFolder($: Engine, name: string) {
 }
 
 async function moveSelected($: Engine, folderId: string) {
+  if (busy) return
   const ids = await read($, selected)
   if (ids.length === 0) return setStatus($, 'No session selected')
+  busy = true
   try {
     await ccd($, 'ccd_sidebar', 'move_sessions', {
       session_ids: ids,
@@ -129,81 +166,96 @@ async function moveSelected($: Engine, folderId: string) {
     await setStatus($, `Moved ${ids.length} session(s)`)
   } catch (err) {
     await setStatus($, `Error: ${(err as Error).message}`)
+  } finally {
+    busy = false
   }
 }
 
+// Running and pinned sessions are refused by the app, so they are skipped up front.
+function blocked(s: Session | undefined): string {
+  if (!s) return ''
+  if (s.isRunning) return 'running'
+  if (s.pinned) return 'pinned'
+  return ''
+}
+
 async function archiveSelected($: Engine) {
+  if (busy) return
   const ids = await read($, selected)
   if (ids.length === 0) return setStatus($, 'No session selected')
+  const { sessions } = await read($, data)
+  const byId = new Map(sessions.map(s => [s.id, s]))
+  const skipped = ids.filter(id => blocked(byId.get(id)))
+  const todo = ids.filter(id => !skipped.includes(id))
+  busy = true
   let done = 0
   const failed: string[] = []
-  for (const id of ids) {
-    await setStatus($, `Archiving ${done + failed.length + 1}/${ids.length}…`)
-    try {
-      await ccd($, 'ccd_session_mgmt', 'archive_session', {
-        session_id: id,
-        reason: 'Bulk archive from the Organizer mod',
-      })
-      done++
-    } catch {
-      failed.push(id)
+  try {
+    for (const id of todo) {
+      await setStatus($, `Archiving ${done + failed.length + 1}/${todo.length}…`)
+      try {
+        await ccd($, 'ccd_session_mgmt', 'archive_session', {
+          session_id: id,
+          reason: 'Batch archive from Organizer',
+        })
+        done++
+      } catch {
+        failed.push(id)
+      }
     }
+  } finally {
+    busy = false
   }
-  await update($, selected, () => failed)
+  await update($, selected, () => [...skipped, ...failed])
   await refresh($)
-  await setStatus(
-    $,
-    failed.length
-      ? `${done} archived, ${failed.length} refused (open, pinned or running)`
-      : `Archived ${done} session(s)`,
-  )
+  const parts = [`Archived ${done} session(s)`]
+  if (skipped.length) parts.push(`skipped ${skipped.length} (running or pinned)`)
+  if (failed.length) parts.push(`${failed.length} refused (open on screen or declined)`)
+  await setStatus($, parts.join(', '))
 }
 
 // The app takes up to 25 sessions per delete call and shows one approval card for each call.
 const DELETE_BATCH = 25
-let deleting = false
 
 async function deleteSelected($: Engine) {
-  if (deleting) return
+  if (busy) return
   const ids = await read($, selected)
   if (ids.length === 0) return setStatus($, 'No session selected')
   const { sessions } = await read($, data)
-  const running = new Set(sessions.filter(s => s.isRunning).map(s => s.id))
-  const skipped = ids.filter(id => running.has(id))
-  const todo = ids.filter(id => !running.has(id))
-  deleting = true
+  const byId = new Map(sessions.map(s => [s.id, s]))
+  const skipped = ids.filter(id => blocked(byId.get(id)))
+  const todo = ids.filter(id => !skipped.includes(id))
+  busy = true
   let error = ''
   try {
     for (let i = 0; i < todo.length; i += DELETE_BATCH) {
-      await setStatus(
-        $,
-        `Deleting… waiting for your approval in the app (${i + 1}-${Math.min(i + DELETE_BATCH, todo.length)} of ${todo.length})`,
-      )
+      await setStatus($, `Deleting… waiting for your approval in the app (${i + 1}-${Math.min(i + DELETE_BATCH, todo.length)} of ${todo.length})`)
       try {
         await ccd($, 'ccd_session_mgmt', 'delete_session', {
           session_ids: todo.slice(i, i + DELETE_BATCH),
-          reason: 'Bulk delete from the Organizer mod',
+          reason: 'Batch delete from Organizer',
         })
       } catch (err) {
         error = (err as Error).message
       }
     }
   } finally {
-    deleting = false
+    busy = false
   }
   await refresh($)
-  // Whatever is still listed was not deleted (declined, pinned, open on screen, worktree with changes).
+  // What is still listed was not deleted (declined, open on screen, worktree with changes...).
   const left = new Set((await read($, data)).sessions.map(s => s.id))
   const kept = todo.filter(id => left.has(id))
   await update($, selected, () => [...skipped, ...kept])
   const parts = [`Deleted ${todo.length - kept.length} session(s)`]
-  if (skipped.length) parts.push(`skipped ${skipped.length} (running)`)
-  if (kept.length) parts.push(`${kept.length} not deleted (declined, pinned or in use)`)
+  if (skipped.length) parts.push(`skipped ${skipped.length} (running or pinned)`)
+  if (kept.length) parts.push(`${kept.length} not deleted (declined or in use)`)
   if (error && kept.length) parts.push(error.slice(0, 120))
   await setStatus($, parts.join(', '))
 }
 
 async function deleteFolder($: Engine, folder: Folder) {
+  await closeMenu($)
   try {
     await ccd($, 'ccd_sidebar', 'delete_group', { group_id: folder.id })
     await refresh($)
@@ -215,7 +267,6 @@ async function deleteFolder($: Engine, folder: Folder) {
 
 async function renameFolder($: Engine, folder: Folder, name: string) {
   const clean = name.trim()
-  await update($, renaming, () => '')
   if (!clean || clean === folder.name) return
   try {
     await ccd($, 'ccd_sidebar', 'rename_group', { group_id: folder.id, name: clean })
@@ -226,8 +277,13 @@ async function renameFolder($: Engine, folder: Folder, name: string) {
   }
 }
 
-function matches(s: Session, q: string): boolean {
-  return !q || s.title.toLowerCase().includes(q.toLowerCase())
+function matches(s: Session, q: string, folders: Folder[] = []): boolean {
+  if (!q) return true
+  const needle = q.toLowerCase()
+  if (s.title.toLowerCase().includes(needle)) return true
+  if (s.project && s.project.toLowerCase().includes(needle)) return true
+  const folder = folders.find(f => f.id === s.folderId)
+  return !!folder && folder.name.toLowerCase().includes(needle)
 }
 
 const DAY = 86400000
@@ -272,10 +328,11 @@ function ago(iso: string): string {
   const t = Date.parse(iso)
   if (!t) return ''
   const min = Math.round((Date.now() - t) / 60000)
-  if (min < 60) return `${min} min`
+  if (min < 1) return 'just now'
+  if (min < 60) return `${min}m`
   const h = Math.round(min / 60)
-  if (h < 48) return `${h} h`
-  return `${Math.round(h / 24)} d`
+  if (h < 48) return `${h}h`
+  return `${Math.round(h / 24)}d`
 }
 
 async function closeMenu($: Engine) {
@@ -287,10 +344,13 @@ async function createAndMove($: Engine, name: string) {
   const clean = name.trim()
   if (!clean) return
   try {
-    await ccd($, 'ccd_sidebar', 'create_group', { name: clean })
+    const created = await ccd($, 'ccd_sidebar', 'create_group', { name: clean })
     await refresh($)
-    const folder = (await read($, data)).folders.find(f => f.name === clean)
+    const { folders } = await read($, data)
+    const id = parseJson<{ id?: string }>(created, {}).id
+    const folder = folders.find(f => f.id === id) ?? folders.filter(f => f.name === clean).pop()
     if (folder) await moveSelected($, folder.id)
+    else await setStatus($, `Folder “${clean}” created, but it could not be found to move sessions into`)
   } catch (err) {
     await setStatus($, `Error: ${(err as Error).message}`)
   }
@@ -300,13 +360,19 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'organizer',
-      description: 'Open the Organizer pane: sidebar folders and bulk actions on sessions',
+      description: 'Open the Organizer pane: sidebar folders and batch actions',
     })
 
     return next(e)
   })
 
   on('command.run', { command: 'organizer' }, async $ => {
+    try {
+      const stored = await $.store.get(ORDER_KEY)
+      if (Array.isArray(stored)) await update($, groupOrder, () => stored.map(String))
+    } catch {
+      // No saved order: the default one.
+    }
     await $.ui.open({ id: PANE, title: TITLE, closeOnEscape: true })
     void refresh($)
 
@@ -316,11 +382,19 @@ export const register: Register = on => {
   // Escape (the person's close) first clears the selection; with nothing selected it closes the pane.
   on('ui.close', async ($, e, next) => {
     if (e.id === PANE && e.origin.kind === 'person') {
-      const sel = await read($, selected)
-      if (sel.length > 0) {
-        await update($, selected, () => [])
-        await update($, barMode, () => '')
-        return { value: undefined }
+      try {
+        if (await read($, movingGroup)) {
+          await update($, movingGroup, () => '')
+          return { value: undefined }
+        }
+        const sel = await read($, selected)
+        if (sel.length > 0) {
+          await update($, selected, () => [])
+          await update($, barMode, () => '')
+          return { value: undefined }
+        }
+      } catch {
+        // fall through: close the pane
       }
     }
     return next(e)
@@ -334,18 +408,37 @@ export const register: Register = on => {
     const msg = await read($, status)
     const q = await read($, filter)
     const closed = await read($, collapsed)
+    // Columns the pane body has, to stretch each group's title button across its row.
+    const cols = Math.max(20, Number((e.props as { bodyColumns?: number }).bodyColumns) || 60)
+    const order = await read($, groupOrder)
+    const moving = await read($, movingGroup)
     const mode = await read($, barMode)
     const openFid = await read($, menuFolder)
     const dmode = await read($, dialogMode)
 
-    const visible = d.sessions.filter(s => matches(s, q))
+    const visible = d.sessions.filter(s => matches(s, q, d.folders))
     const visibleIds = visible.map(s => s.id)
-    const isOld = (s: Session) => !s.isRunning && ageMs(s.lastActivityAt) > 7 * DAY
+    const isOld = (s: Session) => !blocked(s) && ageMs(s.lastActivityAt) > 7 * DAY
 
-    const sections: { folder: Folder | null; sessions: Session[] }[] = [
+    // Sessions in no folder are grouped by project, most recently used project first.
+    const unfiled = visible.filter(s => !s.folderId || !d.folders.some(f => f.id === s.folderId))
+    const projects = [...new Set(unfiled.map(s => s.project || ''))]
+    const allSections: { folder: Folder | null; project?: string; sessions: Session[] }[] = [
       ...d.folders.map(f => ({ folder: f, sessions: visible.filter(s => s.folderId === f.id) })),
-      { folder: null, sessions: visible.filter(s => !s.folderId || !d.folders.some(f => f.id === s.folderId)) },
+      ...projects.map(p => ({ folder: null, project: p || undefined, sessions: unfiled.filter(s => (s.project || '') === p) })),
     ]
+    // While searching, only folders with a match; otherwise every folder, and "No folder" when it has sessions.
+    // Groups the person placed come first, in their order; the others keep the default order after them.
+    const keyOf = (x: { folder: Folder | null; project?: string }) => x.folder?.id ?? (x.project ? `project:${x.project}` : NO_FOLDER)
+    const rank = (k: string) => {
+      const i = order.indexOf(k)
+      return i < 0 ? order.length : i
+    }
+    allSections.sort((a, b) => rank(keyOf(a)) - rank(keyOf(b)))
+    const shown = allSections.filter(x => x.folder || x.sessions.length > 0)
+    const groupKeys = shown.map(keyOf)
+    const sections = q ? allSections.filter(x => x.sessions.length > 0) : shown
+    const selTitles = sel.map(id => d.sessions.find(s => s.id === id)?.title ?? id)
     const moveOptions = [
       ...d.folders.map(f => ({ value: f.id, label: f.name })),
       { value: NO_FOLDER, label: 'No folder' },
@@ -383,10 +476,16 @@ export const register: Register = on => {
           <Button
             key="create-folder"
             plain
-            label="Create folder"
+            label="New folder"
             onPress={() => update($, barMode, m => (m === 'create' ? '' : 'create'))}
           >
             <Text color={mode === 'create' ? C.accent : C.text}>＋</Text>
+          </Button>
+          <Button key="fold-all" plain label="Fold all" onPress={() => update($, collapsed, () => [...groupKeys])}>
+            <Text color={C.muted}>⊟</Text>
+          </Button>
+          <Button key="unfold-all" plain label="Unfold all" onPress={() => update($, collapsed, () => [])}>
+            <Text color={C.muted}>⊞</Text>
           </Button>
           <Button key="refresh" plain label="Refresh" onPress={() => refresh($)}>
             <Text color={C.muted}>↻</Text>
@@ -395,7 +494,7 @@ export const register: Register = on => {
         {mode === 'create' && (
           <Input
             key="create-folder-input"
-            label="Create folder"
+            label="New folder"
             placeholder="Folder name"
             submitLabel="Create"
             autoFocus
@@ -417,7 +516,16 @@ export const register: Register = on => {
                 ),
               )
             })()}
-            <Button key="sel-old" plain onPress={() => update($, selected, () => visible.filter(isOld).map(s => s.id))}>
+            <Button
+              key="sel-old"
+              plain
+              label="Select sessions inactive for more than 7 days"
+              onPress={() => {
+                const oldIds = visible.filter(isOld).map(s => s.id)
+                const allOldSel = oldIds.length > 0 && oldIds.every(id => sel.includes(id))
+                return update($, selected, list => (allOldSel ? list.filter(id => !oldIds.includes(id)) : oldIds))
+              }}
+            >
               <Text size="footnote" color={C.amber}>
                 ● &gt; 7d
               </Text>
@@ -457,8 +565,9 @@ export const register: Register = on => {
             </Box>
             {mode === 'confirm-delete' && (
               <Box flexDirection="row" justifyContent="flex-end" alignItems="center" gap={2}>
-                <Text size="footnote" color={C.rose}>
-                  Delete {sel.length} session(s) for good, transcripts included? This cannot be undone.
+                <Text size="footnote" color={C.rose} wrap="truncate-end">
+                  Delete {sel.length} session(s) for good, transcripts included: {selTitles.slice(0, 3).join(', ')}
+                  {sel.length > 3 ? '…' : ''}. This cannot be undone.
                 </Text>
                 <Button
                   key="delete-confirm"
@@ -474,8 +583,9 @@ export const register: Register = on => {
             )}
             {mode === 'confirm' && (
               <Box flexDirection="row" justifyContent="flex-end" alignItems="center" gap={2}>
-                <Text size="footnote" color={C.rose}>
-                  Archive {sel.length} session(s)?
+                <Text size="footnote" color={C.rose} wrap="truncate-end">
+                  Archive {sel.length} session(s): {selTitles.slice(0, 3).join(', ')}
+                  {sel.length > 3 ? '…' : ''} ?
                 </Text>
                 <Button
                   key="archive-confirm"
@@ -533,23 +643,64 @@ export const register: Register = on => {
           </Text>
         ) : null}
 
+        {d.loadedAt && d.sessions.length === 0 && d.folders.length === 0 && (
+          <Text italic size="caption" color={C.muted}>
+            No other sessions. This one is not listed.
+          </Text>
+        )}
+        {q && sections.length === 0 && (
+          <Text italic size="caption" color={C.muted}>
+            No results for “{q}”
+          </Text>
+        )}
+
         {/* Folders */}
-        {sections.map(({ folder, sessions }) => {
-          const fid = folder?.id ?? NO_FOLDER
+        {sections.map(({ folder, project, sessions }) => {
+          const fid = folder?.id ?? (project ? `project:${project}` : NO_FOLDER)
+          const heading = folder?.name ?? project ?? 'No folder'
           const isOpen = q ? sessions.length > 0 : !closed.includes(fid)
+          const isMoving = moving === fid
+          const selectGroup = () => update($, movingGroup, m => (m === fid ? '' : fid))
+          // Pad the title so its button covers the row up to the buttons on the right: a click in the
+          // empty part of the row selects the group too.
+          const used = 8 + heading.length + String(sessions.length).length + (folder ? 6 : 0) + (isMoving && !q ? 9 : 0)
+          const filler = '\u00a0'.repeat(Math.max(0, cols - used))
           return (
-            <Box key={`folder-${fid}`} flexDirection="column" borderStyle="round" borderColor={C.border}>
-              <Box flexDirection="row" justifyContent="space-between" alignItems="center" paddingX={1}>
-                <Box flexDirection="row" alignItems="center" gap={1}>
-                  <Button key={`fold-${fid}`} plain label={folder?.name ?? 'No folder'} onPress={() => update($, collapsed, list => toggle(list, fid))}>
-                    <Text color={C.muted}>{isOpen ? '⌄' : '›'}</Text> {folder ? '📁' : '📂'}{' '}
-                    <Text weight="semibold" color={C.text}>
-                      {folder?.name ?? 'No folder'}
+            <Box key={`folder-${fid}`} flexDirection="column" borderStyle="round" borderColor={isMoving ? C.accent : C.border}>
+              <Box flexDirection="row" justifyContent="space-between" alignItems="center" paddingX={1} flexWrap="nowrap">
+                {/* Left: the arrow in a fixed width, so every title starts at the same place, then the title. */}
+                <Box flexDirection="row" alignItems="center" gap={1} flexGrow={1} flexShrink={1} minWidth={0} flexWrap="nowrap">
+                  <Box width={2} flexShrink={0}>
+                    <Button key={`chev-${fid}`} plain label={isOpen ? 'Fold' : 'Unfold'} onPress={() => update($, collapsed, list => toggle(list, fid))}>
+                      <Text color={C.muted}>{isOpen ? '⌄' : '›'}</Text>
+                    </Button>
+                  </Box>
+                  <Button key={`fold-${fid}`} plain label={heading} onPress={selectGroup}>
+                    {folder ? '📁' : '📂'}{' '}
+                    <Text weight="semibold" color={isMoving ? C.accent : C.text}>
+                      {heading}
                     </Text>{' '}
                     <Text mono size="caption" color={C.muted}>
                       {sessions.length}
                     </Text>
+                    <Text wrap="truncate-end">{filler}</Text>
                   </Button>
+                </Box>
+                {/* Right: every action of the group, side by side. */}
+                <Box flexDirection="row" alignItems="center" gap={2} flexShrink={0}>
+                  {isMoving && !q && (
+                    <Box flexDirection="row" gap={1}>
+                      <Button key="group-top" plain label="Move to the top" hotkey="t" onPress={() => moveGroup($, groupKeys, fid, 'top')}>
+                        <Text color={C.accent}>⤒</Text>
+                      </Button>
+                      <Button key="group-up" plain label="Move up (h)" hotkey="h" onPress={() => moveGroup($, groupKeys, fid, 'up')}>
+                        <Text color={C.accent}>▲</Text>
+                      </Button>
+                      <Button key="group-down" plain label="Move down (b)" hotkey="b" onPress={() => moveGroup($, groupKeys, fid, 'down')}>
+                        <Text color={C.accent}>▼</Text>
+                      </Button>
+                    </Box>
+                  )}
                   {folder && (
                     <Button
                       key={`ren-${fid}`}
@@ -564,13 +715,31 @@ export const register: Register = on => {
                       <Text color={openFid === fid ? C.accent : C.muted}>✎</Text>
                     </Button>
                   )}
+                  {folder && (
+                    <Button
+                      key={`del-${fid}`}
+                      plain
+                      label="Delete folder"
+                      onPress={async () => {
+                        const isAsking = openFid === fid && dmode === 'delete'
+                        await update($, menuFolder, () => (isAsking ? '' : fid))
+                        await update($, dialogMode, () => (isAsking ? '' : 'delete'))
+                      }}
+                    >
+                      <Text color={C.rose}>✕</Text>
+                    </Button>
+                  )}
                 </Box>
-                {folder && (
-                  <Button key={`del-${fid}`} plain label="Delete folder" onPress={() => deleteFolder($, folder)}>
-                    <Text color={C.rose}>✕</Text>
-                  </Button>
-                )}
               </Box>
+              {folder && openFid === fid && dmode === 'delete' && (
+                <Box flexDirection="row" alignItems="center" gap={2} paddingX={2}>
+                  <Text size="footnote" color={C.rose}>
+                    Delete “{folder.name}”? Its sessions move to No folder.
+                  </Text>
+                  <Button key={`del-confirm-${fid}`} variant="primary" label="Delete" onPress={() => deleteFolder($, folder)} />
+                  <Button key={`del-cancel-${fid}`} label="Cancel" onPress={() => closeMenu($)} />
+                </Box>
+              )}
               {folder && openFid === fid && dmode === 'rename' && (
                 <Box paddingX={2}>
                   <Input
@@ -588,9 +757,12 @@ export const register: Register = on => {
               )}
               {isOpen && sessions.length === 0 && (
                 <Box paddingX={2}>
-                  <Text italic size="caption" color={C.muted}>
-                    No sessions in this folder
-                  </Text>
+                  <Button key={`empty-${fid}`} plain label={`Select ${heading}`} onPress={selectGroup}>
+                    <Text italic size="caption" color={C.muted}>
+                      No sessions in this folder
+                    </Text>
+                    <Text wrap="truncate-end">{'\u00a0'.repeat(Math.max(0, cols - 34))}</Text>
+                  </Button>
                 </Box>
               )}
               {isOpen &&
@@ -604,6 +776,7 @@ export const register: Register = on => {
                           ● running{' '}
                         </Text>
                       ) : null}
+                      {s.pinned ? <Text size="caption">📌 </Text> : null}
                       <Text mono size="caption" color={isOld(s) ? C.amber : C.muted}>
                         {ago(s.lastActivityAt)}
                       </Text>
