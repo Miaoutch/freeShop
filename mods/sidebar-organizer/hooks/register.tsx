@@ -52,19 +52,35 @@ async function setStatus($: Engine, text: string) {
   await update($, status, () => text)
 }
 
+type SessionRow = {
+  sessionId: string
+  title?: string
+  lastActivityAt?: string
+  isRunning?: boolean
+  group?: { id: string } | null
+}
+
+const LIMIT = 200
+const MIN_LIMIT = 10
+
+// Each answer from the app is capped in size. With many sessions, list_sessions sends a short
+// "exceeds maximum allowed tokens" note in place of the list, so ask again for fewer sessions.
+async function listSessions($: Engine): Promise<{ rows: SessionRow[]; limit: number }> {
+  let limit = LIMIT
+  for (;;) {
+    const text = await ccd($, 'ccd_session_mgmt', 'list_sessions', { limit })
+    const rows = parseJson<SessionRow[] | null>(text, null)
+    if (Array.isArray(rows)) return { rows, limit }
+    if (limit <= MIN_LIMIT) throw new Error(text.trim().slice(0, 160) || 'the session list could not be read')
+    limit = Math.max(MIN_LIMIT, Math.floor(limit * 0.7))
+  }
+}
+
 async function refresh($: Engine) {
   await setStatus($, 'Loading…')
   try {
     const groups = parseJson<{ id: string; name: string }[]>(await ccd($, 'ccd_sidebar', 'list_groups'), [])
-    const rows = parseJson<
-      {
-        sessionId: string
-        title?: string
-        lastActivityAt?: string
-        isRunning?: boolean
-        group?: { id: string } | null
-      }[]
-    >(await ccd($, 'ccd_session_mgmt', 'list_sessions', { limit: 200 }), [])
+    const { rows, limit } = await listSessions($)
     const folders: Folder[] = groups.map(g => ({ id: g.id, name: g.name }))
     const sessions: Session[] = rows.map(s => ({
       id: s.sessionId,
@@ -76,7 +92,12 @@ async function refresh($: Engine) {
     await update($, data, () => ({ folders, sessions, loadedAt: new Date().toISOString() }))
     const ids = new Set(sessions.map(s => s.id))
     await update($, selected, list => list.filter(id => ids.has(id)))
-    await setStatus($, `${sessions.length} sessions, ${folders.length} folders`)
+    await setStatus(
+      $,
+      limit < LIMIT
+        ? `Showing the ${sessions.length} most recent sessions: the full list is too long for the app to send at once`
+        : `${sessions.length} sessions, ${folders.length} folders`,
+    )
   } catch (err) {
     await setStatus($, `Error: ${(err as Error).message}`)
   }
