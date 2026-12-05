@@ -159,6 +159,50 @@ async function archiveSelected($: Engine) {
   )
 }
 
+// The app takes up to 25 sessions per delete call and shows one approval card for each call.
+const DELETE_BATCH = 25
+let deleting = false
+
+async function deleteSelected($: Engine) {
+  if (deleting) return
+  const ids = await read($, selected)
+  if (ids.length === 0) return setStatus($, 'No session selected')
+  const { sessions } = await read($, data)
+  const running = new Set(sessions.filter(s => s.isRunning).map(s => s.id))
+  const skipped = ids.filter(id => running.has(id))
+  const todo = ids.filter(id => !running.has(id))
+  deleting = true
+  let error = ''
+  try {
+    for (let i = 0; i < todo.length; i += DELETE_BATCH) {
+      await setStatus(
+        $,
+        `Deleting… waiting for your approval in the app (${i + 1}-${Math.min(i + DELETE_BATCH, todo.length)} of ${todo.length})`,
+      )
+      try {
+        await ccd($, 'ccd_session_mgmt', 'delete_session', {
+          session_ids: todo.slice(i, i + DELETE_BATCH),
+          reason: 'Bulk delete from the Organizer mod',
+        })
+      } catch (err) {
+        error = (err as Error).message
+      }
+    }
+  } finally {
+    deleting = false
+  }
+  await refresh($)
+  // Whatever is still listed was not deleted (declined, pinned, open on screen, worktree with changes).
+  const left = new Set((await read($, data)).sessions.map(s => s.id))
+  const kept = todo.filter(id => left.has(id))
+  await update($, selected, () => [...skipped, ...kept])
+  const parts = [`Deleted ${todo.length - kept.length} session(s)`]
+  if (skipped.length) parts.push(`skipped ${skipped.length} (running)`)
+  if (kept.length) parts.push(`${kept.length} not deleted (declined, pinned or in use)`)
+  if (error && kept.length) parts.push(error.slice(0, 120))
+  await setStatus($, parts.join(', '))
+}
+
 async function deleteFolder($: Engine, folder: Folder) {
   try {
     await ccd($, 'ccd_sidebar', 'delete_group', { group_id: folder.id })
@@ -405,7 +449,29 @@ export const register: Register = on => {
                   ⌫ Archive
                 </Text>
               </Button>
+              <Button key="delete" plain label="Delete" onPress={() => update($, barMode, m => (m === 'confirm-delete' ? '' : 'confirm-delete'))}>
+                <Text size="footnote" color={C.rose}>
+                  ✕ Delete
+                </Text>
+              </Button>
             </Box>
+            {mode === 'confirm-delete' && (
+              <Box flexDirection="row" justifyContent="flex-end" alignItems="center" gap={2}>
+                <Text size="footnote" color={C.rose}>
+                  Delete {sel.length} session(s) for good, transcripts included? This cannot be undone.
+                </Text>
+                <Button
+                  key="delete-confirm"
+                  variant="primary"
+                  label="Delete"
+                  onPress={async () => {
+                    await update($, barMode, () => '')
+                    await deleteSelected($)
+                  }}
+                />
+                <Button key="delete-cancel" label="Cancel" onPress={() => update($, barMode, () => '')} />
+              </Box>
+            )}
             {mode === 'confirm' && (
               <Box flexDirection="row" justifyContent="flex-end" alignItems="center" gap={2}>
                 <Text size="footnote" color={C.rose}>

@@ -133,3 +133,49 @@ test('an unreadable session list shows an error instead of an empty pane', async
   expect((await ui.find({ type: 'Text', text: /Error/ }))?.text).toContain('Something went wrong')
   await ui.unmount()
 })
+
+test('delete asks first, skips running sessions, and sends the rest in batches of 25', async ($, on) => {
+  let live = [
+    ...Array.from({ length: 30 }, (_, n) => ({
+      sessionId: `d${n}`,
+      title: `Old ${n}`,
+      lastActivityAt: new Date().toISOString(),
+      group: null,
+    })),
+    { sessionId: 'run', title: 'Busy', lastActivityAt: new Date().toISOString(), isRunning: true, group: null },
+    { sessionId: 'pin', title: 'Kept', lastActivityAt: new Date().toISOString(), group: null },
+  ]
+  const batches: string[][] = []
+  on('command.register', () => ({ value: { command: 'organizer' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('mcp.call', (_, e) => {
+    const { tool, args } = e as unknown as { tool: string; args: { session_ids?: string[] } }
+    if (tool === 'delete_session') {
+      const ids = args.session_ids ?? []
+      batches.push(ids)
+      // Like the app: a pinned session is skipped and stays.
+      live = live.filter(s => s.sessionId === 'pin' || !ids.includes(s.sessionId))
+    }
+    const body = tool === 'list_groups' ? [] : tool === 'list_sessions' ? live : { ok: true }
+    return { value: { content: [{ type: 'text', text: JSON.stringify(body) }], isError: false } }
+  })
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.command.run({ command: 'organizer', args: '' } as never)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'refresh' } as never)
+
+  await ui.press({ key: 'sel-all' } as never)
+  await ui.press({ key: 'delete' } as never)
+  expect(batches.length).toBe(0)
+  expect((await ui.find({ type: 'Text', text: /cannot be undone/ }))?.text).toContain('32')
+  await ui.press({ key: 'delete-confirm' } as never)
+
+  expect(batches.map(b => b.length)).toEqual([25, 6])
+  expect(batches.flat()).not.toContain('run')
+  expect((await ui.find({ type: 'Text', text: /Deleted/ }))?.text).toContain(
+    'Deleted 30 session(s), skipped 1 (running), 1 not deleted (declined, pinned or in use)',
+  )
+  await ui.unmount()
+})
