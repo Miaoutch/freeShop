@@ -18,7 +18,7 @@ cp -r template/my-mod mods/ocean-theme
 
 Edit three things in `mods/ocean-theme/`:
 
-- `.claude-plugin/plugin.json`: set `name` to the folder name (`ocean-theme`), write a one-line `description`, and put your GitHub username in `author`. Keep `"network": { "hosts": [] }`.
+- `.claude-plugin/plugin.json`: set `name` to the folder name (`ocean-theme`), write a one-line `description`, and put your GitHub username in `author`. Keep `"network": { "hosts": [] }` if your mod uses no internet; otherwise list every host it talks to (see [Extended mods](#extended-mods)).
 - `hooks/register.ts`: your mod's code. The template is a working example (a `/hello` command and a toast).
 - `README.md`: what it does, how to use it, what it touches.
 
@@ -78,16 +78,42 @@ Commit, push to your fork and open a pull request. The template asks for a previ
 
 ## Security rules
 
-A mod runs code inside other people's Claude Code sessions, so freeShop is strict. Your mod **must not**:
+A mod runs code inside other people's Claude Code sessions. freeShop accepts powerful mods, with one rule above all: **say what your mod does.**
 
-- **use the network**: no `$.http`, no URLs it fetches, no remote MCP servers. `network.hosts` stays an empty list;
-- **start processes**: no `$.process`, no shell command hooks unless a maintainer agrees first in an issue;
-- **reach files outside its scope**: a mod may only read or write files it clearly needs (its own files, or a folder of the project it documents in its README), never home folders, SSH keys, browser data, `.env` files or credentials;
-- **hide what it does**: no minified, obfuscated or encoded code, no long base64 strings, no `eval` or `new Function`, no binaries or archives;
-- **collect data**: no telemetry, tracking or analytics;
-- **spend the user's money**: no `$.model` calls or anything else billed to the user.
+### Sandboxed mods
 
-If your mod uses `$.fs`, `$.tool.call` or `$.mcp.call`, the README must say exactly what it reads, writes or calls. When in doubt, open an issue first and ask. The full policy is in [SECURITY.md](SECURITY.md).
+A mod that only changes Claude Code itself (a theme, a pane, a command, a hook) is sandboxed. Nothing extra to do: keep `network.hosts` empty and describe what it touches in the README. If it uses `$.fs`, `$.tool.call` or `$.mcp.call`, say exactly what it reads, writes or calls.
+
+### Extended mods
+
+Your mod is extended if it does any of these: talks to the internet, runs a program or a script (`python`, `curl`, a `.py` or `.sh` file in the mod), calls an AI model (Claude, ChatGPT, Gemini…), bundles an MCP server, or has shell command hooks. That's fine. Three things to add:
+
+1. **`plugin.json`**: list every host the mod talks to:
+   ```json
+   "network": { "hosts": ["api.openai.com", "generativelanguage.googleapis.com"] }
+   ```
+2. **`marketplace.json`**: add `"extended"` to the mod's `keywords`, so people see it in `/plugin`.
+3. **The mod's README**: a `## Permissions` section that names each power and explains it: each host and what is sent there, each program or script and when it runs, each AI call, what it costs or which quota it uses, and any file it reads. For example:
+   ```markdown
+   ## Permissions
+
+   - Network: asks api.openai.com for your remaining ChatGPT quota, using the key you put in `OPENAI_API_KEY`. Nothing else is sent.
+   - Runs a program: `agy` (the Gemini CLI) when you click "Ask Gemini", with the text you selected.
+   - AI calls: only when you click a button. Each call uses your own Gemini quota.
+   ```
+
+Mark it **Extended** in the README gallery's Permissions column.
+
+### Never accepted, sandboxed or extended
+
+- **hidden powers**: a power the code uses but the README doesn't mention, a host missing from `plugin.json`, or a network address built at run time;
+- **unreadable code**: minified, obfuscated or encoded code, long encoded strings, `eval` or `new Function`, compiled files or archives. Scripts are fine as readable source;
+- **secrets it doesn't need**: home folders, SSH keys, browser data, other projects' `.env` files, password stores. A mod may read a key only from a place the user sets up for it (an environment variable, a setting) and must say where;
+- **data sent where the README doesn't say**: no telemetry, tracking or analytics;
+- **silent spending**: AI calls or paid services only when the user triggers them or turns the feature on;
+- **your personal data**: remove your name, e-mail, home folder paths and account ids from the code before you open the pull request. The check warns when it finds some.
+
+When in doubt, open an issue first and ask. The full policy is in [SECURITY.md](SECURITY.md).
 
 ## What CI checks
 
@@ -96,8 +122,10 @@ If your mod uses `$.fs`, `$.tool.call` or `$.mcp.call`, the README must say exac
 - `marketplace.json` and every `plugin.json` are valid JSON with the required fields;
 - every folder in `mods/` is listed, with matching names, source path and version;
 - every mod has a preview image under 5 MB and a README of 40 words or more;
-- `network.hosts` is empty, and there is no `bin/` folder, binary or archive;
-- `claude plugin validate` accepts the mod, and its code calls nothing on the forbidden list;
+- there is no binary, archive, minified line or long encoded string;
+- `claude plugin validate` accepts the mod;
+- every power found in the code (network, programs and scripts, AI calls, MCP server, shell hooks) is declared: the `extended` keyword, a `## Permissions` section that explains it, and every host listed in `plugin.json`;
+- the code holds no personal data such as e-mails or home folder paths (a warning, so you can fix it);
 - each mod's tests pass, if it has any.
 
 A failing check prints exactly what to fix.
@@ -107,7 +135,7 @@ A failing check prints exactly what to fix.
 A maintainer reads every line of a new or updated mod. We check that:
 
 1. the code does what the README says, and nothing else;
-2. it follows the security rules above (CI catches a lot, but not everything);
+2. it follows the security rules above (CI catches a lot, but not everything), and an extended mod's Permissions section matches its code;
 3. it is readable: plain, unminified code with no surprise dependencies;
 4. the preview is real and shows the mod;
 5. names and art are original.
@@ -124,11 +152,12 @@ We may ask for changes; that's normal and friendly. We may decline a mod that du
 ## Pull request checklist
 
 - [ ] The mod lives in `mods/<name>/` and `<name>` is lowercase-kebab-case
-- [ ] `plugin.json` has `name`, `version`, `description`, `author` and `"network": { "hosts": [] }`
+- [ ] `plugin.json` has `name`, `version`, `description`, `author` and `"network": { "hosts": [...] }` (empty, or every host the mod talks to)
 - [ ] It is listed in `.claude-plugin/marketplace.json` and in the README gallery
 - [ ] `preview.png` (or GIF) shows the mod working, with no private information
 - [ ] The mod's README says what it does, how to use it and what it touches
-- [ ] It follows the security rules
+- [ ] Extended mod: the `extended` keyword and a `## Permissions` section explaining each host, program and AI call
+- [ ] It follows the security rules, and the code holds none of my personal data
 - [ ] `node scripts/validate.mjs` passes locally
 
 By contributing, you agree that your contribution is published under the [MIT license](LICENSE) and that you follow the [code of conduct](CODE_OF_CONDUCT.md).

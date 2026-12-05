@@ -2,8 +2,12 @@
 // freeShop checks. Run from the repository root:  node scripts/validate.mjs
 //
 // 1. Structure: marketplace.json, every mod's plugin.json, naming, preview, README.
-// 2. Safety (when the `claude` CLI is on PATH): `claude plugin validate --json`
-//    on each mod, then a check of what its code calls and which hosts it names.
+// 2. Honesty: freeShop accepts mods that use the network, run programs or call
+//    an AI, as long as they say so. Each power found in the mod must be declared
+//    (hosts in plugin.json, a "## Permissions" section in the README, the
+//    "extended" keyword in marketplace.json). Hidden or unreadable code is refused.
+// 3. Deep checks (when the `claude` CLI is on PATH): `claude plugin validate --json`
+//    on each mod, to see what its code calls and which hosts it names.
 //
 // No dependencies: plain Node 18+.
 
@@ -18,12 +22,26 @@ const SEMVER = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/
 const PREVIEWS = ['preview.png', 'preview.gif', 'preview.jpg', 'preview.jpeg', 'preview.webp']
 const MAX_PREVIEW = 5 * 1024 * 1024
 
-// What a mod's code may not call. Matched against the `calls` list that
-// `claude plugin validate --json` reports for each hooks module.
-const FORBIDDEN_CALLS = [
-  { re: /^http\./, why: 'network access ($.http)' },
-  { re: /^process\./, why: 'starting processes ($.process)' },
-  { re: /^model\./, why: 'model calls billed to the user ($.model)' },
+// Powers that make a mod "extended". Each one must be declared in the README's
+// "## Permissions" section with one of its words. Matched against the `calls`
+// list that `claude plugin validate --json` reports for each hooks module.
+const POWERS = {
+  network: { label: 'uses the network', words: ['network', 'internet', 'http'] },
+  process: { label: 'runs programs or scripts', words: ['process', 'program', 'command', 'script'] },
+  model: { label: 'calls an AI model', words: ['model', ' ai ', 'ai model', 'llm', 'token'] },
+  mcp: { label: 'bundles an MCP server', words: ['mcp'] },
+  shell: { label: 'has shell command hooks', words: ['hook', 'command', 'shell'] },
+}
+const POWER_CALLS = [
+  { re: /^http\./, power: 'network' },
+  { re: /^process\./, power: 'process' },
+  { re: /^model\./, power: 'model' },
+]
+const SCRIPT_FILE = /\.(py|sh|bash|zsh|ps1|bat|cmd|rb|pl)$/i
+// Personal data that should not be published inside a mod.
+const PRIVATE = [
+  { re: /(?:\/home|\/Users|[A-Za-z]:\\Users)[\\/](?!<|\$|\{|you|user|me\b|runner\b)[A-Za-z0-9._-]{3,}[\\/]/, why: 'a path to someone\'s home folder' },
+  { re: /[A-Za-z0-9._%+-]+@(?!users\.noreply\.github\.com|example\.)[A-Za-z0-9.-]+\.[a-z]{2,}/, why: 'an e-mail address' },
 ]
 const REVIEW_CALLS = [
   { re: /^fs\./, why: 'file access ($.fs): must stay inside the mod or the project, and say so in the README' },
@@ -35,6 +53,12 @@ const errors = []
 const warnings = []
 const err = (where, msg) => errors.push(`${where}: ${msg}`)
 const warn = (where, msg) => warnings.push(`${where}: ${msg}`)
+const powersOf = new Map() // mod name -> Set of powers found
+const addPower = (name, power) => {
+  if (!powersOf.has(name)) powersOf.set(name, new Set())
+  powersOf.get(name).add(power)
+}
+const declaredHosts = new Map() // mod name -> hosts in plugin.json
 
 function readJson(file) {
   const where = relative(ROOT, file)
@@ -96,8 +120,11 @@ for (const name of folders) {
     if (!manifest.description) err(m, '"description" is required')
     if (!manifest.author?.name) err(m, '"author.name" is required (your GitHub username)')
     const hosts = manifest.network?.hosts
-    if (!Array.isArray(hosts)) err(m, 'must declare "network": { "hosts": [] } (freeShop mods use no network)')
-    else if (hosts.length > 0) err(m, `"network.hosts" must be empty: freeShop mods use no network (got ${hosts.join(', ')})`)
+    if (!Array.isArray(hosts)) err(m, 'must declare "network": { "hosts": [...] }: an empty list if the mod uses no network, or every host it talks to')
+    else {
+      declaredHosts.set(name, hosts)
+      if (hosts.length > 0) addPower(name, 'network')
+    }
     const entry = listed.get(name)
     if (entry?.version && manifest.version && entry.version !== manifest.version) {
       err(m, `version ${manifest.version} differs from marketplace.json (${entry.version})`)
@@ -114,10 +141,25 @@ for (const name of folders) {
     err(`${where}/README.md`, 'is too short: say what the mod does and how to use it (40 words or more)')
   }
 
-  if (existsSync(join(dir, 'bin'))) err(where, 'a bin/ folder is not allowed')
   for (const file of walk(dir)) {
-    if (/\.(exe|dll|so|dylib|node|wasm|jar|zip|tar|gz)$/i.test(file)) {
-      err(relative(ROOT, file), 'binary or archive files are not allowed in a mod')
+    const rel = relative(ROOT, file)
+    if (/\.(exe|dll|so|dylib|node|wasm|jar|zip|tar|gz|7z|rar|pyc|class)$/i.test(file)) {
+      err(rel, 'compiled or archived files are not allowed: ship readable source instead')
+      continue
+    }
+    if (PREVIEWS.some(p => file.endsWith(p)) || /\.(png|gif|jpe?g|webp|svg|ico)$/i.test(file)) continue
+    const buf = readFileSync(file)
+    if (buf.includes(0)) {
+      err(rel, 'looks like a binary file: ship readable source instead')
+      continue
+    }
+    if (SCRIPT_FILE.test(file)) addPower(name, 'process')
+    const text = buf.toString('utf8')
+    if (text.split('\n').some(line => line.length > 1000)) err(rel, 'has a line over 1000 characters: minified or encoded code can\'t be reviewed')
+    if (/[A-Za-z0-9+/=]{400,}/.test(text)) err(rel, 'contains a long encoded string: code must be readable')
+    for (const p of PRIVATE) {
+      const hit = text.match(p.re)
+      if (hit) warn(rel, `contains ${p.why} (${hit[0]}): remove personal data before publishing`)
     }
   }
 }
@@ -161,20 +203,63 @@ if (claude) {
     }
     if (report.success === false && errors.every(e => !e.startsWith(where))) err(where, 'claude plugin validate reported a failure')
 
-    const named = report.hosts?.named ?? []
-    if (named.length > 0) err(where, `names network hosts: ${named.map(h => h.host ?? JSON.stringify(h)).join(', ')}`)
+    const named = (report.hosts?.named ?? []).map(h => h.host ?? String(h))
+    const allowed = declaredHosts.get(name) ?? []
+    for (const host of named) {
+      addPower(name, 'network')
+      if (!allowed.includes(host)) err(where, `talks to ${host}, which is not listed in plugin.json "network.hosts"`)
+    }
+    for (const u of report.hosts?.unread ?? []) {
+      const file = u.name ?? u.path ?? JSON.stringify(u)
+      if (u.reason === 'url') {
+        addPower(name, 'network')
+        err(where, `builds a network address at run time (${file}): write each host as plain text so it can be reviewed`)
+      } else {
+        warn(where, `${file} can reach hosts the checker can't read (${u.reason}): a maintainer checks it by hand`)
+      }
+    }
 
     const provides = report.provides ?? {}
-    if ((provides.mcpServers ?? []).length) err(where, 'bundles an MCP server: not accepted in freeShop for now')
-    if ((provides.bin ?? []).length) err(where, 'ships executables (bin): not accepted')
-    if ((provides.hooks ?? []).length) warn(where, 'has command hooks (shell): a maintainer reads every command before merging')
+    if ((provides.mcpServers ?? []).length) addPower(name, 'mcp')
+    if ((provides.bin ?? []).length) addPower(name, 'process')
+    if ((provides.hooks ?? []).length) addPower(name, 'shell')
 
     const calls = new Set()
     for (const part of report.contents ?? []) for (const m of part.modules ?? []) for (const c of m.uses?.calls ?? []) calls.add(c)
     for (const c of calls) {
-      for (const f of FORBIDDEN_CALLS) if (f.re.test(c)) err(where, `calls $.${c}: ${f.why} is not allowed`)
+      for (const f of POWER_CALLS) if (f.re.test(c)) addPower(name, f.power)
       for (const r of REVIEW_CALLS) if (r.re.test(c)) warn(where, `calls $.${c}: ${r.why}`)
     }
+  }
+}
+
+// ---------- every power must be declared ----------
+for (const name of folders) {
+  const where = `mods/${name}`
+  const powers = powersOf.get(name) ?? new Set()
+  const entry = listed.get(name)
+  const extended = (entry?.keywords ?? []).includes('extended')
+  if (powers.size === 0) {
+    if (extended) warn(where, 'has the "extended" keyword but no extended power was found')
+    continue
+  }
+  const list = [...powers].map(p => POWERS[p].label).join(', ')
+  console.log(`ℹ  ${where} is an extended mod: it ${list}.`)
+  if (!extended) err(`${where} (marketplace.json)`, `add "extended" to "keywords": the mod ${list}`)
+
+  const readme = join(MODS, name, 'README.md')
+  const text = existsSync(readme) ? readFileSync(readme, 'utf8') : ''
+  const section = text.match(/^##\s+Permissions\s*$([\s\S]*?)(?=^##\s|(?![\s\S]))/mi)?.[1]
+  if (!section) {
+    err(`${where}/README.md`, `needs a "## Permissions" section saying what the mod does with these powers: ${list}`)
+    continue
+  }
+  const body = ` ${section.toLowerCase()} `
+  for (const p of powers) {
+    if (!POWERS[p].words.some(w => body.includes(w))) err(`${where}/README.md`, `the Permissions section doesn't explain why the mod ${POWERS[p].label}`)
+  }
+  for (const host of declaredHosts.get(name) ?? []) {
+    if (!body.includes(host.toLowerCase())) err(`${where}/README.md`, `the Permissions section must name the host ${host} and say what is sent there`)
   }
 }
 

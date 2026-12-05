@@ -38,7 +38,7 @@ body:
     id: touches
     attributes:
       label: What will it need to touch?
-      description: Files, tools, commands... freeShop mods never use the network.
+      description: Files, tools, commands, websites, other AIs... Anything beyond Claude Code itself makes it an extended mod, which is fine as long as it's declared.
   - type: dropdown
     id: build
     attributes:

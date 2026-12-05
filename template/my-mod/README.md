@@ -17,7 +17,9 @@ Explain how to use the mod: the command to type, where the pane or theme shows u
 
 ## What it touches
 
-List what the mod reads, writes or calls (for example "nothing outside its own pane", or "reads files in the project's `.notes/` folder"). freeShop mods never use the network.
+List what the mod reads, writes or calls (for example "nothing outside its own pane", or "reads files in the project's `.notes/` folder").
+
+If your mod uses the internet, runs a program or a script, or calls an AI, rename this section `## Permissions` and explain each one: every host and what is sent there, every program and when it runs, every AI call and what it costs. See "Extended mods" in CONTRIBUTING.md.
 
 Works in: terminal / desktop app / both.
 
