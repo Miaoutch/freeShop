@@ -1182,6 +1182,23 @@ export const RING_DANGER_AT = 90
 export const RING_WARN = '#FFBF14'
 export const RING_DANGER = '#D03B3B'
 /** Ring colour for a percentage used: blue, amber from 75, red from 90. */
+/**
+ * Head of the folded usage card: the 5h and weekly use ("5h 21% · Weekly 41%"), a window past its reset at 0% as
+ * the open card shows it, and whether one of them is at the danger mark.
+ */
+export function usageSummary(lines: readonly { id: string; pct: number | null; past: boolean }[]): { text: string; warn: boolean } {
+  const parts: string[] = []
+  let warn = false
+  for (const [id, name] of [['five_hour', '5h'], ['seven_day', 'Weekly']] as const) {
+    const l = lines.find(x => x.id === id)
+    const pct = !l ? null : l.past ? 0 : l.pct
+    if (pct === null) continue
+    parts.push(`${name} ${pct}%`)
+    if (pct >= RING_DANGER_AT) warn = true
+  }
+  return { text: parts.join(' · '), warn }
+}
+
 export const ringColour = (p: number) => (p >= RING_DANGER_AT ? RING_DANGER : p >= RING_WARN_AT ? RING_WARN : RING_BLUE)
 
 /** A ring of px pixels filled to the given percent. */

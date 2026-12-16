@@ -14,6 +14,7 @@ import { apply, definesServer, hitsOf, linuxRevealPlan, newest, pluginsOf, revea
 import type { Hit, InstalledPlugin } from './inventory'
 import {
   ageMinutes,
+  usageSummary,
   ageText,
   answersOf,
   answerSketch,
@@ -3406,7 +3407,7 @@ async function setHidden($: EngineInterface, value: boolean) {
 
 const AUTO_FOLDED = ['sec-env']
 
-const INVERTED = ['sec-files', 'sec-outputs']
+const INVERTED = ['sec-files', 'sec-outputs', 'sec-usage']
 
 const skillsFolded = (view: { open: string[]; folded: string[] }, skills: readonly UsedSkill[]) =>
   view.open.includes('sec-skills') ? false : view.folded.includes('sec-skills') ? true : !skills.some(s => s.count > 0)
@@ -3414,7 +3415,8 @@ async function autoLayout($: EngineInterface) {
   const { value = { open: [], folded: [] } } = await $.state.get(VIEW)
   const folded = [...value.folded.filter(id => id !== 'sec-context' && id !== 'sec-skills' && !AUTO_FOLDED.includes(id)), ...AUTO_FOLDED]
 
-  const open = value.open.filter(id => !INVERTED.includes(id) && id !== 'sec-skills')
+  // An opened usage card stays open for the session; the other folded-first sections fold again.
+  const open = value.open.filter(id => !(INVERTED.includes(id) && id !== 'sec-usage') && id !== 'sec-skills')
   if (JSON.stringify(folded) !== JSON.stringify(value.folded) || open.length !== value.open.length) await $.state.set(VIEW, { ...value, open, folded })
 }
 
@@ -6211,15 +6213,33 @@ export const register: Register = (on, options) => {
           </Text>
         </Box>
       ) : null
+    // The usage card is folded until opened, like Context files and Outputs; folded, its head keeps the 5h and weekly use.
+    const usageFolded = !view.open.includes('sec-usage')
+    const usageNote = usageFolded ? usageSummary(claudeLines) : null
     const topCard = (
-      <Box key="top" flexDirection="column" borderStyle="round" borderDimColor paddingX={padX} paddingY={1} width={width} marginBottom={1}>
-        {claudeHead}
-        {ringRow}
-        {nextRow}
-        {outsideRow}
-        {totalsRow}
-        {countingLine}
-        {byModel}
+      <Box key="top" flexDirection="column" borderStyle="round" borderDimColor paddingX={padX} paddingY={usageFolded ? 'sm' : 1} width={width} marginBottom={1}>
+        <Box key="sec-head-usage" flexDirection="row" alignItems="center" justifyContent="space-between" width={iw} marginBottom={usageFolded ? 0 : 1}>
+          <Box flexDirection="row" alignItems="center" gap={Svg ? undefined : 1}>
+            <Text bold>Usage</Text>
+            <Button key="group-sec-usage" plain dimColor label={usageFolded ? '▸' : '▾'} onPress={noop} />
+          </Box>
+          {usageNote?.text ? (
+            <Text color={usageNote.warn ? 'warning' : 'subtle'} wrap="truncate-end">
+              {usageNote.text}
+            </Text>
+          ) : null}
+        </Box>
+        {usageFolded ? null : (
+          <Box key="usage-body" flexDirection="column" width={iw}>
+            {claudeHead}
+            {ringRow}
+            {nextRow}
+            {outsideRow}
+            {totalsRow}
+            {countingLine}
+            {byModel}
+          </Box>
+        )}
       </Box>
     )
 

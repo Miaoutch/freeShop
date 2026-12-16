@@ -294,9 +294,12 @@ type View = {
   unmount: () => Promise<void>
 }
 
-async function mountPane($: unknown, surface: 'desktop' | 'terminal', columns = 60): Promise<View> {
+// The usage card is folded by default; most tests read its rings and totals, so they open it first.
+async function mountPane($: unknown, surface: 'desktop' | 'terminal', columns = 60, openUsage = true): Promise<View> {
   const engine = $ as { ui: { mount: (t: object) => Promise<unknown> } }
-  return (await engine.ui.mount({ plugin: 'side-panel', surface, component: 'Pane', requestId: 'helpers', props: props(columns) })) as View
+  const v = (await engine.ui.mount({ plugin: 'side-panel', surface, component: 'Pane', requestId: 'helpers', props: props(columns) })) as View
+  if (openUsage && (await v.find({ key: 'group-sec-usage' }))?.props.label === '▸') await v.press({ key: 'group-sec-usage' })
+  return v
 }
 
 const isVersionText = (t: string) => /^Side Panel · v\d/.test(t) || /^ · \S+ installed$/.test(t)
@@ -395,6 +398,7 @@ for (const surface of ['desktop', 'terminal'] as const) {
     await clock.advance(5_000)
 
     const v = await $.ui.mount({ plugin: 'side-panel', surface, component: 'Pane', requestId: 'helpers', props: props() })
+    await v.press({ key: 'group-sec-usage' })
     expect(await v.find({ text: /Read the research notes/ }), 'first description').toBeDefined()
     expect(await v.find({ text: /Find invoice threads/ }), 'second description').toBeDefined()
     expect(await v.find({ text: /Step 1 · Reading research\.md/ }), 'Read in words').toBeDefined()
@@ -1511,7 +1515,7 @@ for (const surface of ['desktop', 'terminal'] as const) {
     expect(await v.find({ text: /Cards show up/ }), 'no helpers: no hint').toBeUndefined()
 
     const first = (await v.findAll({ type: 'Button' })).map(b => b.key)
-    expect(first[0], 'the pane starts with Environment').toBe('group-sec-env')
+    expect(first.slice(0, 2), 'the pane starts with the usage card, then Environment').toEqual(['group-sec-usage', 'group-sec-env'])
 
     await $.agent.spawn({ tool_use_id: 's1', prompt: 'x', description: 'Build the landing page', subagentType: 'general-purpose' } as never)
     await clock.settle()
@@ -7699,3 +7703,30 @@ test('each chat downloads the price list to a file of its own and deletes it onc
     expect((writtenJson(t.files, '/side-panel-api-prices.json') as { prices: Record<string, unknown> }).prices, 'the prices kept').toHaveProperty(['gemini-4-carbon'])
   } finally { await v.unmount() }
 })
+
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`the usage card is folded by default, its head keeping the 5h and weekly use; a press opens it and another folds it (${surface})`, { timeoutMs: 30000 }, async ($, on) => {
+    const t = await fableChat($, on, surface)
+    await t.clock.advance(70_000)
+    const v = await mountPane($, surface, 60, false)
+    try {
+      const texts = async () => (await textsOf(v)).join(' | ')
+      const head = await v.find({ key: 'group-sec-usage' })
+      expect(head?.props.label, 'folded at first').toBe('▸')
+      expect(await v.find({ type: 'Text', text: /^Usage$/ }), 'its title').toBeDefined()
+      expect(await v.find({ type: 'Text', text: /^5h \d+% · Weekly \d+%$/ }), `the 5h and weekly use in its head: ${await texts()}`).toBeDefined()
+      expect(await v.find({ type: 'Text', text: /^5h session$/ }), 'no ring while folded').toBeUndefined()
+      expect(await v.find({ type: 'Text', text: /^Total chat cost$/ }), 'no totals while folded').toBeUndefined()
+
+      await v.press({ key: 'group-sec-usage' })
+      expect((await v.find({ key: 'group-sec-usage' }))?.props.label, 'open').toBe('▾')
+      expect(await v.find({ type: 'Text', text: /^5h session$/ }), `the rings: ${await texts()}`).toBeDefined()
+      expect(await v.find({ type: 'Text', text: /^Total chat cost$/ }), 'the totals').toBeDefined()
+      expect(await v.find({ type: 'Text', text: /^5h \d+% · Weekly \d+%$/ }), 'no summary while open').toBeUndefined()
+
+      await v.press({ key: 'group-sec-usage' })
+      expect((await v.find({ key: 'group-sec-usage' }))?.props.label, 'folded again').toBe('▸')
+      expect(await v.find({ type: 'Text', text: /^5h session$/ })).toBeUndefined()
+    } finally { await v.unmount() }
+  })
+}

@@ -2,7 +2,7 @@
 
 A pane beside the chat in the Claude desktop app that shows, at a glance, how much room you have left and what Claude is doing:
 
-- **Usage rings**: the 5-hour session, the weekly limit and the Fable weekly limit, each with its reset time, and a line saying which limit you will reach first at your current pace.
+- **Usage rings** (in the Usage card, folded at first): the 5-hour session, the weekly limit and the Fable weekly limit, each with its reset time, and a line saying which limit you will reach first at your current pace.
 - **Context**: how full the chat's context window is, the files read into it, and the skills and connectors the chat used.
 - **What the chat used**: tokens and cost so far, split by model (the lead and its helpers).
 - **The plan**: the chat's task list as a progress bar, with a time estimate.
@@ -23,7 +23,7 @@ Optional extras, all off until you turn them on (see Settings): ChatGPT and Gemi
 
 ## How to use it
 
-Type `/side-panel` to open the pane. It also opens by itself on your first prompt of a session, or when Claude starts helper agents. Click a section's title to fold or unfold it; the pane remembers your choice during the session. Click a file under Outputs or Context to show it in its folder (Explorer on Windows, your file manager on Linux).
+Type `/side-panel` to open the pane. It also opens by itself on your first prompt of a session, or when Claude starts helper agents. Click a section's title to fold or unfold it; the pane remembers your choice during the session. The Usage card at the top starts folded, with your 5-hour and weekly use beside its title: click it to see the rings and totals. Click a file under Outputs or Context to show it in its folder (Explorer on Windows, your file manager on Linux).
 
 ## Settings
 

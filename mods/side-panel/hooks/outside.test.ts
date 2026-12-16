@@ -32,6 +32,7 @@ import {
   agyPlaces,
   agyDataPlaces,
   psAgyList,
+  usageSummary,
   geminiAsked,
   geminiEnding,
   geminiName,
@@ -698,4 +699,14 @@ test("agy's logs and runs: ~/.gemini/antigravity-cli, and outside Windows also t
     '/home/user/.gemini/antigravity-cli',
     '/home/user/snap/antigravity-cli/common/.gemini/antigravity-cli',
   ])
+})
+
+test('the folded usage card head: 5h and weekly use, 0% once a window is past its reset, a warning from 90%', () => {
+  const line = (id: string, pct: number | null, past = false) => ({ id, pct, past })
+  expect(usageSummary([line('five_hour', 21), line('seven_day', 41), line('fable', 49)])).toEqual({ text: '5h 21% · Weekly 41%', warn: false })
+  expect(usageSummary([line('seven_day', 41), line('five_hour', 97, true)]), 'a window past its reset: 0%, as the open card says').toEqual({ text: '5h 0% · Weekly 41%', warn: false })
+  expect(usageSummary([line('five_hour', 90), line('seven_day', 41)]), 'at 90%: a warning').toEqual({ text: '5h 90% · Weekly 41%', warn: true })
+  expect(usageSummary([line('five_hour', 12), line('seven_day', 95, true)]), 'a full week past its reset is no warning').toEqual({ text: '5h 12% · Weekly 0%', warn: false })
+  expect(usageSummary([line('fable', 99)]), 'Fable alone: nothing in the head').toEqual({ text: '', warn: false })
+  expect(usageSummary([line('five_hour', null)]), 'no reading').toEqual({ text: '', warn: false })
 })

@@ -1,7 +1,7 @@
 {
   "name": "side-panel",
   "displayName": "Side Panel",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "A panel beside the chat: Claude usage rings and which limit comes first, the context, what the chat used, and one live card per helper agent, with optional ChatGPT and Gemini usage rings.",
   "author": {
     "name": "cyril12E",
