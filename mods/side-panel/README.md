@@ -23,7 +23,7 @@ Optional extras, all off until you turn them on (see Settings): ChatGPT and Gemi
 
 ## How to use it
 
-Type `/side-panel` to open the pane. It also opens by itself on your first prompt of a session, or when Claude starts helper agents. Click a section's title to fold or unfold it; the pane remembers your choice during the session. Click a file under Outputs or Context to show it in its folder (Windows Explorer).
+Type `/side-panel` to open the pane. It also opens by itself on your first prompt of a session, or when Claude starts helper agents. Click a section's title to fold or unfold it; the pane remembers your choice during the session. Click a file under Outputs or Context to show it in its folder (Explorer on Windows, your file manager on Linux).
 
 ## Settings
 
@@ -50,9 +50,9 @@ This is an **extended** mod. Here is everything it does beyond drawing its pane.
   - `api.anthropic.com`: only if you saved an Admin API key (see above), it reads your organization's credit and usage every 15 minutes with that key. Nothing else is sent.
 - **Programs and scripts**
   - `curl`: downloads the price list above when it is too big for the mod's own fetch.
-  - `agy -p /usage` (the Antigravity CLI): only with "Gemini usage rings" on, every 2 minutes, to read your Gemini quota. On Windows it also lists running `agy` processes with PowerShell to follow Gemini calls.
+  - `agy -p /usage` (the Antigravity CLI): only with "Gemini usage rings" on, every 2 minutes, to read your Gemini quota. It also lists running `agy` processes to follow Gemini calls: with PowerShell on Windows, with `ps -C agy` on Linux (only the `agy` processes, never the others). Outside Windows it looks for `agy` in the folders of your `PATH`, then in `/snap/bin` and `~/.local/bin`.
   - `findstr` and `cmd /c type` on Windows, `grep` and `cat` elsewhere: read the chat's own transcript files (below), which can be too big to read in one go.
-  - `powershell` and `explorer.exe`: only when you click a file in the pane, to show it in its folder.
+  - `powershell` and `explorer.exe` on Windows, `gdbus` (the file manager's own D-Bus call) then `xdg-open` on Linux: only when you click a file in the pane, to show it in its folder.
 - **AI calls**
   - With "Time estimates by Claude" on: a short question to the chat itself (`$.model.fork`), and if that gives no answer, one small call to Haiku. Both use your Claude plan. At most one every few minutes, only while a task list is in progress.
   - With "Let Claude compact the chat" on: Claude may call the `compact` tool; the chat is then compacted at the end of that turn (a compaction is a model call on your plan). Pressing the pane's Compact button also runs `/compact`, only when you press it.
@@ -65,14 +65,16 @@ This is an **extended** mod. Here is everything it does beyond drawing its pane.
   - `~/.claude/plugins/installed_plugins.json`, to find skills and plugins and to notice when a newer version of this mod is installed.
   - `~/.claude/mods/switches.json` (if present): `"side-panel": false` turns the mod off and `"side-panel:hidden": true` hides the pane.
   - `~/.claude/mods/.open-side-panel-<session>` (if present): another tool can touch this file to open the pane in that chat.
-  - With Gemini on: the Antigravity CLI's logs and run folders under `~/.gemini/antigravity-cli/`.
+  - With Gemini on: the Antigravity CLI's logs and run folders under `~/.gemini/antigravity-cli/`, or `~/snap/antigravity-cli/common/.gemini/antigravity-cli/` when it is installed as a Linux snap.
+  - In the desktop app: this chat's session card, beside the app or in its data folder (`APPDATA` on Windows, `~/.config/Claude` or `XDG_CONFIG_HOME` on Linux), to count the chat's earlier transcripts. When the card is not beside the app, it lists the folder names in that data folder to find the app's `Claude…` folders.
+  - To show where a connector the chat used is set up: `.mcp.json` in the chat's folder, `~/.claude.json` and the desktop app's `claude_desktop_config.json` in that same data folder.
   - `~/.claude/api-agents_v1.json`, if another tool of yours writes it (helpers run on the Claude API).
   - With an Admin API key: the key file and `mods-state/side-panel-api-credit-config.json` (see above).
-- **Files it writes**, all under `~/.claude/`: its log (`mods-logs/side-panel.log`); small JSON files in `mods-state/` whose names start with `side-panel-` (usage readings shared between your open chats, token counts kept so they are not recounted, Gemini and API readings); the chat's plan in `mods-state/plan-<session>.json`; and, only with an Admin API key, `api-credit_v1.json`. It also keeps a short history of its own time estimates in the mod's storage (`$.store`).
-- **Environment variables it reads**: `HOME`, `USERPROFILE`, `APPDATA`, `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_ACCOUNT_UUID`, `CLAUDE_CODE_ORGANIZATION_UUID`, `CLAUDE_CODE_EXECPATH` and `CLAUDE_CODE_HOST_SESSION_ID`, to find your files and tell your accounts apart.
+- **Files it writes**, all under `~/.claude/`: its log (`mods-logs/side-panel.log`); small JSON files in `mods-state/` whose names start with `side-panel-` (usage readings shared between your open chats, token counts kept so they are not recounted, Gemini and API readings, and the day's price list while it downloads, one file per chat, deleted once read); the chat's plan in `mods-state/plan-<session>.json`; and, only with an Admin API key, `api-credit_v1.json`. It also keeps a short history of its own time estimates in the mod's storage (`$.store`).
+- **Environment variables it reads**: `HOME`, `USERPROFILE`, `APPDATA`, `XDG_CONFIG_HOME`, `PATH` (only to find `agy`, outside Windows), `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_ACCOUNT_UUID`, `CLAUDE_CODE_ORGANIZATION_UUID`, `CLAUDE_CODE_EXECPATH` and `CLAUDE_CODE_HOST_SESSION_ID`, to find your files and tell your accounts apart.
 
 No telemetry: nothing is sent anywhere except what is listed above.
 
-Works in: the desktop app.
+Works in: the desktop app, on Windows and Linux.
 
 Author: [cyril12E](https://github.com/cyril12E). License: MIT.

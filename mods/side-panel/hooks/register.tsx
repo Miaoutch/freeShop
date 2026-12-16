@@ -10,7 +10,7 @@ import type { EngineInterface, Register, RenderChildren, RenderElement, RenderNo
 
 import type { BandPlan, ContextFile, Helper, HelperPhase, Inventory, Output, PlanStatus, Quota, RailRow, Step, StepKind, UsedConnector, UsedSkill } from '../types'
 import { connectorName, splitTool } from './connectors'
-import { apply, definesServer, hitsOf, newest, pluginsOf, revealPlan, serverKind, skillPlaces, SLASH_RE, stepPathOf, withMemory } from './inventory'
+import { apply, definesServer, hitsOf, linuxRevealPlan, newest, pluginsOf, revealPlan, serverKind, skillPlaces, SLASH_RE, stepPathOf, withMemory } from './inventory'
 import type { Hit, InstalledPlugin } from './inventory'
 import {
   ageMinutes,
@@ -72,6 +72,9 @@ import {
   geminiProgress,
   agyProcessList,
   agyRunning,
+  agyPlaces,
+  agyDataPlaces,
+  psAgyList,
   geminiAsked,
   geminiEnding,
   gptHelper,
@@ -343,6 +346,19 @@ let home = ''
 async function findHome($: EngineInterface) {
   const env = (await $.env.get('USERPROFILE').catch(() => undefined)) || (await $.env.get('HOME').catch(() => undefined))
   return env ? env.replace(/\\/g, '/').replace(/\/+$/, '') : ($.plugin.root.replace(/\\/g, '/').split('/.claude/')[0] ?? '')
+}
+
+/** Whether the home folder is a Windows one (C:/Users/...): Windows programs and paths are used only then. */
+const onWindows = (h = home) => /^[A-Za-z]:/.test(h)
+
+/** The folder apps keep their settings in: APPDATA on Windows, else XDG_CONFIG_HOME or ~/.config. */
+async function appDataDir($: EngineInterface, h: string): Promise<string> {
+  const set = await $.env.get('APPDATA').catch(() => undefined)
+  if (set) return set.replace(/\\/g, '/').replace(/\/+$/, '')
+  if (!h) return ''
+  if (onWindows(h)) return `${h}/AppData/Roaming`
+  const xdg = await $.env.get('XDG_CONFIG_HOME').catch(() => undefined)
+  return (xdg?.startsWith('/') ? xdg : `${h}/.config`).replace(/\/+$/, '')
 }
 let sessionId = ''
 let off = false
@@ -969,7 +985,8 @@ async function paceAtStart($: EngineInterface) {
 const API_PRICES_URL = 'https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json'
 const API_PRICES_MS = 24 * 60 * 60_000
 const apiPricesPath = () => `${home}/.claude/mods-state/side-panel-api-prices.json`
-const apiPricesDownloadPath = () => `${home}/.claude/mods-state/side-panel-api-prices-download.json`
+// One download file per chat: chats opened together each download the list, and a shared file was read half-written.
+const apiPricesDownloadPath = () => `${home}/.claude/mods-state/side-panel-api-prices-download-${sessionId || 'chat'}.json`
 let apiPricesAt = 0
 let apiPricesAsking = false
 let apiPricesWhy = ''
@@ -1016,7 +1033,7 @@ async function downloadApiPrices($: EngineInterface): Promise<string> {
     if (!r.ok) throw new Error(`curl missing; fallback status ${r.status}`)
     return r.text
   } finally {
-    await $.fs.write(path, '').catch(() => undefined)
+    await $.fs.remove(path).catch(() => undefined)
   }
 }
 
@@ -1329,7 +1346,36 @@ const GEMINI_EVERY_MS = 2 * 60_000
 const GEMINI_AFTER_RUN_MS = 20_000
 const GEMINI_RETRY_MS = 30_000
 const geminiPath = () => `${home}/.claude/mods-state/side-panel-gemini-usage.json`
-const agyPath = () => (/^[A-Za-z]:/.test(home) ? `${home}/AppData/Local/agy/bin/agy.exe` : 'agy')
+/** The agy program, or '' when it is not installed: its Windows install, else the first agy on PATH, in /snap/bin or ~/.local/bin. */
+async function findAgy($: EngineInterface): Promise<string> {
+  if (onWindows()) return firstThere($, agyPlaces(home, undefined, true))
+  for (const p of agyPlaces(home, await $.env.get('PATH').catch(() => undefined), false))
+    if ((await $.fs.stat(p).catch(() => null))?.kind === 'file') return p
+  return ''
+}
+
+const AGY_ROOT_MS = 60_000
+let agyRoot = ''
+let agyRootAt = -Infinity
+
+/** The folder agy keeps its logs and runs in: of the places it may be, the one whose runs or logs changed last (looked up once a minute). */
+async function findAgyRoot($: EngineInterface): Promise<string> {
+  const now = await $.clock.now()
+  if (agyRoot && now - agyRootAt < AGY_ROOT_MS) return agyRoot
+  const places = agyDataPlaces(home, onWindows())
+  let best = places[0]!
+  let bestAt = -Infinity
+  for (const p of places) {
+    const at = Math.max(...(await Promise.all(['brain', 'log'].map(d => $.fs.stat(`${p}/${d}`).then(st => st.mtimeMs, () => -Infinity)))))
+    if (at > bestAt) {
+      best = p
+      bestAt = at
+    }
+  }
+  agyRoot = best
+  agyRootAt = now
+  return best
+}
 let geminiAsking = false
 let geminiDue = false
 
@@ -1337,7 +1383,7 @@ type GeminiKept = { at?: unknown; readAt?: unknown; text?: unknown; windows?: un
 
 // ---- Gemini usage through the Antigravity CLI (agy), only with the gemini setting on ----
 async function geminiEmail($: EngineInterface): Promise<string> {
-  const dir = `${home}/.gemini/antigravity-cli/log`
+  const dir = `${await findAgyRoot($)}/log`
   try {
     const marker = 'OAuth: authenticated successfully as '
     const logs = (await $.fs.list(dir)).filter(f => f.kind === 'file' && /^cli-[\d_]+\.log$/.test(f.name)).map(f => f.name).sort().reverse().slice(0, 5)
@@ -1427,14 +1473,15 @@ async function askGemini($: EngineInterface, now: number) {
     await $.fs.write(geminiPath(), `${JSON.stringify({ ...keep, at: t - GEMINI_EVERY_MS + GEMINI_RETRY_MS, failedAt: t })}\n`).catch(() => undefined)
   }
   try {
-    if (!(await $.fs.exists(agyPath()))) {
+    const agy = await findAgy($)
+    if (!agy) {
       await recordFailure()
       return
     }
 
     await $.fs.write(geminiPath(), `${JSON.stringify({ ...keep, at: now })}\n`)
 
-    const { stdout: out, exitCode } = await $.process.run([agyPath(), '-p', '/usage', '--output-format', 'json', '--print-timeout', '1m'], {
+    const { stdout: out, exitCode } = await $.process.run([agy, '-p', '/usage', '--output-format', 'json', '--print-timeout', '1m'], {
       env: { MSYS_NO_PATHCONV: '1', MSYS2_ARG_CONV_EXCL: '*' },
       timeoutMs: 90_000,
     })
@@ -2179,7 +2226,7 @@ async function earlierTranscriptPaths($: EngineInterface): Promise<string[]> {
     account: await $.env.get('CLAUDE_CODE_ACCOUNT_UUID').catch(() => undefined),
     org: await $.env.get('CLAUDE_CODE_ORGANIZATION_UUID').catch(() => undefined),
     exec: await $.env.get('CLAUDE_CODE_EXECPATH').catch(() => undefined),
-    appData: await $.env.get('APPDATA').catch(() => undefined),
+    appData: (await appDataDir($, home)) || undefined,
   }
 
   if (cardFolders === null && cardEnv.appData && !chatCardPath(cardEnv))
@@ -2199,7 +2246,7 @@ async function earlierTranscriptPaths($: EngineInterface): Promise<string[]> {
       $,
       places.length
         ? `rewind: this chat's app card is not there (yet): ${places.join(', ')}`
-        : `rewind: nowhere to look for this chat's app card: no CLAUDE_CODE_EXECPATH, and no Claude folder in APPDATA (${cardEnv.appData ?? 'not set'})`,
+        : `rewind: nowhere to look for this chat's app card: no CLAUDE_CODE_EXECPATH, and no Claude folder in the app data folder (${cardEnv.appData ?? 'not set'})`,
     )
   }
 
@@ -2695,9 +2742,38 @@ const OPEN_SCRIPT = [
   `[void][Diagnostics.Process]::Start('explorer.exe', '/select,' + $q); 'selected'`,
 ].join('\n')
 
-/** On a click only: shows a file in its folder with explorer.exe (through PowerShell). */
+/** On a click only, outside Windows: shows a file in its folder with the file manager, or opens the folder with xdg-open. */
+async function revealLinux($: EngineInterface, path: string, name: string) {
+  const st = await $.fs.stat(path).catch(() => null)
+  if (!st) {
+    say($, `File not found: ${name}`)
+    return
+  }
+  const plan = linuxRevealPlan(path, st.kind === 'dir')
+  if ('refused' in plan) {
+    say($, `Can't show ${name}: ${plan.refused}`)
+    return
+  }
+  for (const argv of plan.tries) {
+    try {
+      const r = await $.process.run(argv, { timeoutMs: 30_000 })
+      if (r.exitCode === 0) return
+      await log($, `reveal: ${argv[0]} ${r.exitCode} ${r.stderr.slice(0, 300)}`)
+    } catch (err) {
+      await log($, `reveal: ${argv[0]}: ${String(err)}`)
+    }
+  }
+  say($, `Couldn't show ${name} in its folder`)
+}
+
+/** On a click only: shows a file in its folder with explorer.exe (through PowerShell) on Windows, with the file manager elsewhere. */
 async function reveal($: EngineInterface, path: string) {
   const name = path.replace(/\\/g, '/').replace(/\/+$/, '').split('/').pop() || path
+  // A Windows home or a Windows path (C:\...) goes to Explorer, as before; any other path to the Linux file manager.
+  if (!onWindows() && !/^[A-Za-z]:[\\/]/.test(path)) {
+    await revealLinux($, path, name)
+    return
+  }
   const plan = revealPlan(path)
   if ('refused' in plan) {
     say($, `Can't show ${name}: ${plan.refused}`)
@@ -2749,7 +2825,8 @@ async function pluginFile($: EngineInterface, p: InstalledPlugin): Promise<strin
   return firstThere($, [`${p.installPath.replace(/[\\/]+$/, '')}/.mcp.json`, `${p.installPath.replace(/[\\/]+$/, '')}/.claude-plugin/plugin.json`])
 }
 
-const winPath = (p: string) => p.replace(/\//g, '\\')
+// A Windows home or a drive path (C:/...) gets Windows separators, as before; a Linux path keeps its slashes.
+const winPath = (p: string) => (onWindows() || /^[A-Za-z]:[\\/]/.test(p) ? p.replace(/\//g, '\\') : p)
 
 async function locateUsed($: EngineInterface) {
   const skillsToFind = inventory.skills.filter(s => !(`skill:${s.name}` in placesFound) || (s.path && placesFound[`skill:${s.name}`] !== winPath(s.path)))
@@ -2764,7 +2841,7 @@ async function locateUsed($: EngineInterface) {
     next[`skill:${s.name}`] = found ? winPath(found) : ''
   }
   if (serversToFind.length) {
-    const appData = ((await $.env.get('APPDATA').catch(() => undefined)) || (h ? `${h}/AppData/Roaming` : '')).replace(/\\/g, '/')
+    const appData = await appDataDir($, h)
     const configs = [cwd ? `${cwd.replace(/[\\/]+$/, '')}/.mcp.json` : '', h ? `${h}/.claude.json` : '', appData ? `${appData}/Claude/claude_desktop_config.json` : ''].filter(Boolean)
     const texts: { path: string; text: string }[] = []
     for (const path of configs) texts.push({ path, text: await textOf($, path) })
@@ -2913,7 +2990,7 @@ const geminiCalls = new Map<string, { prompt: string; at: number }>()
 let geminiRuns: GeminiRun[] = []
 let geminiSeq = 0
 const geminiRunsPath = () => `${home}/.claude/mods-state/side-panel-gemini-runs-${sessionId}.json`
-const geminiBrain = () => `${home}/.gemini/antigravity-cli/brain`
+const geminiBrain = () => `${agyRoot || agyDataPlaces(home, onWindows())[0]}/brain`
 
 // ---- Helper cards for Gemini and Opera Neon calls made from the chat ----
 async function readGeminiRuns($: EngineInterface) {
@@ -2928,6 +3005,7 @@ async function readGeminiRuns($: EngineInterface) {
 }
 
 async function findGeminiRun($: EngineInterface, prompt: string, at: number): Promise<GeminiRun | null> {
+  await findAgyRoot($)
   const folders = await $.fs.list(geminiBrain()).catch(() => [])
   const paths = folders.filter(d => d.kind === 'dir').map(d => ({
     id: d.name, path: `${geminiBrain()}/${d.name}/.system_generated/logs/transcript.jsonl`,
@@ -3017,9 +3095,15 @@ async function agyProcesses($: EngineInterface, now: number): Promise<{ at: numb
   if (now - agyLookAt < AGY_LOOK_MS) return agyProcs
   agyLookAt = now
   try {
-    const script = "Get-CimInstance Win32_Process -Filter \"Name='agy.exe'\" | ForEach-Object { '' + ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() + '|' + $_.CommandLine }"
-    const r = await $.process.run(['powershell', '-NoProfile', '-NonInteractive', '-Command', script], { timeoutMs: 15_000 })
-    agyProcs = r.exitCode === 0 ? agyProcessList(r.stdout) : null
+    if (onWindows()) {
+      const script = "Get-CimInstance Win32_Process -Filter \"Name='agy.exe'\" | ForEach-Object { '' + ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() + '|' + $_.CommandLine }"
+      const r = await $.process.run(['powershell', '-NoProfile', '-NonInteractive', '-Command', script], { timeoutMs: 15_000 })
+      agyProcs = r.exitCode === 0 ? agyProcessList(r.stdout) : null
+    } else {
+      // Only the agy processes are listed; ps ends with 1 and prints nothing when none runs.
+      const r = await $.process.run(['ps', '-C', 'agy', '-ww', '-o', 'etime=', '-o', 'comm=', '-o', 'args='], { timeoutMs: 15_000 })
+      agyProcs = r.exitCode === 0 || (r.exitCode === 1 && !r.stdout.trim() && !r.stderr.trim()) ? psAgyList(r.stdout, now) : null
+    }
   } catch (err) {
     await log($, `gemini: processes: ${String(err)}`)
     agyProcs = null
@@ -3036,6 +3120,7 @@ async function geminiBrainOf($: EngineInterface, hp: Helper): Promise<string> {
   if (!settings.gemini) return ''
   const at = hp.gemini?.at ?? hp.startedAt
   const taken = new Set([...geminiRuns.map(r => r.id), ...helpers.map(h => h.gemini?.brain).filter((b): b is string => !!b)])
+  await findAgyRoot($)
   for (const d of await $.fs.list(geminiBrain()).catch(() => [])) {
     if (d.kind !== 'dir' || taken.has(d.name)) continue
     const path = `${geminiBrain()}/${d.name}/.system_generated/logs/transcript.jsonl`
@@ -3064,6 +3149,7 @@ async function geminiPoll($: EngineInterface) {
   if (now - geminiPollAt < AGY_LOOK_MS) return
   geminiPollAt = now
   const procs = await agyProcesses($, now)
+  await findAgyRoot($)
   for (const hp of helpers) {
     if (hp.phase !== 'working' || hp.type !== 'Antigravity') continue
 
@@ -4636,6 +4722,8 @@ export const register: Register = (on, options) => {
     pollFails = 0
     pollOff = false
     pollAnswered = false
+    agyRoot = ''
+    agyRootAt = -Infinity
     interactive = e.isInteractive !== false
     try {
       home = await findHome($)

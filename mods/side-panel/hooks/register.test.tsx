@@ -18,7 +18,7 @@ import type { ApiRun } from './rail'
 import { register } from './register'
 import { BUILD_VERSION } from './build'
 import { installedVersionOf, isNewerVersion, logPrefix, staleText } from './version'
-import { definesServer, pluginsOf, revealPlan, serverKind, skillPlaces, stepPathOf } from './inventory'
+import { definesServer, fileUri, linuxRevealPlan, pluginsOf, revealPlan, serverKind, skillPlaces, stepPathOf } from './inventory'
 import type { AdvisorCall, AdvisorInfo, ChatSplit, SplitRow } from '../types'
 import type { RailRow } from '../types'
 
@@ -59,6 +59,11 @@ function rig(on: On, files: Record<string, string>, store: Record<string, unknow
   const writes: string[] = []
   const opens: { argv: string[]; env: Record<string, string> }[] = []
   const openSays = { value: 'opened' }
+  // Exit code of a program by name (argv[0]), for runs that should fail; 0 for any other.
+  const exitOf: Record<string, number> = {}
+  // Programs that are not installed: their run rejects, as the engine's does.
+  const cannotStart = new Set<string>()
+  const removed: string[] = []
 
   planWritten = null
 
@@ -195,9 +200,18 @@ function rig(on: On, files: Record<string, string>, store: Record<string, unknow
     return { value: { kind: 'file', size: files[key]!.length, mtimeMs: mtimes[key] ?? 1, isLink: false } } as never
   })
 
+  on('fs.remove', async ($, e) => {
+    const path = unresolved((e as { path: string }).path)
+    removed.push(path)
+    const key = keyOf(files, path)
+    if (key !== undefined) delete files[key]
+    return { value: undefined } as never
+  })
+
   on('process.run', async ($, e) => {
     const argv = (e as { argv?: string[]; command?: string[] }).argv ?? (e as { command?: string[] }).command ?? []
     ran.push(argv)
+    if (cannotStart.has(argv[0] ?? '')) throw new Error(`ENOENT: Executable not found in $PATH: "${argv[0]}"`)
     const env = (e as { init?: { env?: Record<string, string> }; env?: Record<string, string> }).init?.env ?? (e as { env?: Record<string, string> }).env
     if (env && 'SIDE_PANEL_OPEN' in env) {
       opens.push({ argv, env })
@@ -206,7 +220,7 @@ function rig(on: On, files: Record<string, string>, store: Record<string, unknow
     if (argv.includes('/usage') && agy.usage) return { value: { exitCode: 0, stdout: JSON.stringify(agy.usage()), stderr: '' } } as never
     const hit = argv[0] === 'rm' ? keyOf(files, argv[argv.length - 1]!) : undefined
     if (hit) delete files[hit]
-    return { value: { exitCode: 0, stdout: '', stderr: '' } } as never
+    return { value: { exitCode: exitOf[argv[0] ?? ''] ?? 0, stdout: '', stderr: '' } } as never
   })
 
   const asks: { prompt: string; model: string; effort?: string; maxTokens?: number; timeoutMs?: number }[] = []
@@ -229,7 +243,7 @@ function rig(on: On, files: Record<string, string>, store: Record<string, unknow
     store[key] = JSON.parse(JSON.stringify(value))
     return { value: undefined } as never
   })
-  return { opens, openSays, agents, statuses, opened, titles, closed, ran, agy, clock, toasts, writes, asks, brain, store, pane, usage, toolList, cwd, compacts, compactReply, seen, forks, chat, prompts, promptFails, promptDrops, stateSets, mtimes, team, commands }
+  return { opens, openSays, exitOf, cannotStart, removed, agents, statuses, opened, titles, closed, ran, agy, clock, toasts, writes, asks, brain, store, pane, usage, toolList, cwd, compacts, compactReply, seen, forks, chat, prompts, promptFails, promptDrops, stateSets, mtimes, team, commands }
 }
 
 const USAGE = { input_tokens: 150, output_tokens: 3, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }
@@ -5250,10 +5264,10 @@ async function fableChat(
   $: Engine,
   on: On,
   surface: 'desktop' | 'terminal',
-  opts: { model?: string; fable?: number | null; noApp?: boolean; mark?: object; shared?: object; testVar?: boolean; refuse?: boolean; windows?: boolean } = {},
+  opts: { model?: string; fable?: number | null; noApp?: boolean; mark?: object; shared?: object; testVar?: boolean; refuse?: boolean; windows?: boolean; linux?: boolean; stat?: (path: string) => unknown } = {},
 ) {
   const files: Record<string, string> = {}
-  const base = rig(on, files)
+  const base = rig(on, files, {}, opts.stat)
   const { clock } = base
   const before = (ms: number) => new Date(clock.now() - ms).toISOString()
   files[MAIN] = [
@@ -5262,7 +5276,12 @@ async function fableChat(
   ].join('\n')
   if (opts.mark) files[`*${FABLE_MARK_END}`] = JSON.stringify(opts.mark)
   if (opts.shared) files[`*${FABLE_SHARED_END}`] = JSON.stringify(opts.shared)
-  mock.env(on, { CLAUDE_CODE_ACCOUNT_UUID: 'acct-1', ...(opts.testVar ? { SIDE_PANEL_FABLE_TEST: '1' } : {}), ...(opts.windows ? { USERPROFILE: HOME_WIN } : {}) })
+  mock.env(on, {
+    CLAUDE_CODE_ACCOUNT_UUID: 'acct-1',
+    ...(opts.testVar ? { SIDE_PANEL_FABLE_TEST: '1' } : {}),
+    ...(opts.windows ? { USERPROFILE: HOME_WIN } : {}),
+    ...(opts.linux ? { HOME: HOME_LINUX, PATH: '/usr/local/bin:/usr/bin' } : {}),
+  })
   on('session.measure', async ($, e) => ({ changed: (e as { changed: string[] }).changed }) as never)
   const chat = { model: opts.model ?? 'claude-fable-5-2' }
   on('session.model', async () => ({ value: chat.model }) as never)
@@ -7150,6 +7169,7 @@ for (const surface of ['desktop', 'terminal'] as const) {
 const WIN_DIR = 'C:\\Users\\user\\vault'
 const winFile = (n: number) => `${WIN_DIR}\\note ${String(n).padStart(2, '0')}.md`
 const HOME_WIN = 'C:\\Users\\user'
+const HOME_LINUX = '/home/user'
 
 function expectExplorerOnly(o: { argv: string[]; env: Record<string, string> }, path: string, why: string) {
   expect(o.argv.slice(0, 4), `${why}: PowerShell runs the script`).toEqual(['powershell', '-NoProfile', '-NonInteractive', '-Command'])
@@ -7485,3 +7505,197 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(t.runs, 'Fable at 100%: no /model switch while the setting is off').toEqual([])
   })
 }
+
+// ---- Linux: the same features with Linux programs and folders ----
+test('Linux: a full path is shown through the file manager D-Bus call, then xdg-open on its folder; anything else is refused', () => {
+  expect(fileUri("/home/user/vault/a b's (1).md"), 'spaces, quotes and brackets encoded').toBe('file:///home/user/vault/a%20b%27s%20%281%29.md')
+  expect(fileUri('/home/user/été/#1?.md'), 'accents, # and ? encoded').toBe('file:///home/user/%C3%A9t%C3%A9/%231%3F.md')
+  const show = (method: string, uri: string) => ['gdbus', 'call', '--session', '--dest', 'org.freedesktop.FileManager1', '--object-path', '/org/freedesktop/FileManager1',
+    '--method', `org.freedesktop.FileManager1.${method}`, `['${uri}']`, '']
+  expect(linuxRevealPlan("/home/user/vault/a b's.md", false), 'a file: selected in its folder').toEqual({
+    path: "/home/user/vault/a b's.md",
+    tries: [show('ShowItems', 'file:///home/user/vault/a%20b%27s.md'), ['xdg-open', '/home/user/vault']],
+  })
+  expect(linuxRevealPlan('/home/user/vault/', true), 'a folder: opened on itself').toEqual({
+    path: '/home/user/vault',
+    tries: [show('ShowFolders', 'file:///home/user/vault'), ['xdg-open', '/home/user/vault']],
+  })
+  expect(linuxRevealPlan('/notes.md', false), 'a file at the root').toEqual({ path: '/notes.md', tries: [show('ShowItems', 'file:///notes.md'), ['xdg-open', '/']] })
+  expect('refused' in linuxRevealPlan('notes.md', false), 'a bare name').toBe(true)
+  expect('refused' in linuxRevealPlan('/', true), 'the root alone').toBe(true)
+  expect('refused' in linuxRevealPlan('//server/share/a.md', false), 'a network path').toBe(true)
+  expect('refused' in linuxRevealPlan('/home/user/a"b.md', false), 'a double quote').toBe(true)
+  expect('refused' in linuxRevealPlan('/home/user/a\nb.md', false), 'a line break').toBe(true)
+  expect(linuxRevealPlan('/home/user/\uD800.md', false), 'a broken character: refused, never thrown').toEqual({ refused: 'its path has a character that cannot be put in an address' })
+})
+
+test('Linux: a Context file row shows the file in the file manager; xdg-open opens its folder when that fails; a toast when nothing could', { timeoutMs: 30000 }, async ($, on) => {
+  const dir = `${HOME_LINUX}/vault`
+  const note = `${dir}/a b's note.md`
+  const gone = `${dir}/gone.md`
+  const files: Record<string, string> = { [note]: 'x' }
+  const kinds: Record<string, 'file' | 'dir'> = { [note]: 'file', [dir]: 'dir' }
+  mock.env(on, { HOME: HOME_LINUX })
+  const stat = (path: string) => {
+    const kind = kinds[path]
+    if (!kind) throw new Error(`ENOENT: ${path}`)
+    return { value: { kind, size: 1, mtimeMs: 1, isLink: false } }
+  }
+  const { clock, ran, exitOf, cannotStart, toasts, cwd } = rig(on, files, {}, stat)
+  cwd.value = dir
+  await $.session.start({ source: 'startup', cwd: dir, surface: 'desktop', isInteractive: true } as never)
+  const v = await mountPane($, 'desktop')
+  await clock.settle()
+  const callTool = $.tool.call as unknown as (input: unknown) => Promise<unknown>
+  await callTool({ tool: 'Read', tool_use_id: 'r1', file_path: note })
+  await callTool({ tool: 'Read', tool_use_id: 'r2', file_path: gone })
+  await callTool({ tool: 'Read', tool_use_id: 'r3', file_path: dir })
+  await clock.settle()
+  await v.press({ key: 'group-sec-files' })
+  const shows = () => ran.filter(a => a[0] === 'gdbus' || a[0] === 'xdg-open' || a[0] === 'powershell')
+  const dbus = ['gdbus', 'call', '--session', '--dest', 'org.freedesktop.FileManager1', '--object-path', '/org/freedesktop/FileManager1',
+    '--method', 'org.freedesktop.FileManager1.ShowItems', "['file:///home/user/vault/a%20b%27s%20note.md']", '']
+
+  await v.press({ key: `open-files-${note}` })
+  await clock.settle()
+  expect(shows(), 'one D-Bus call, the file selected, never PowerShell').toEqual([dbus])
+  expect(toasts, 'nothing to say').toEqual([])
+
+  exitOf.gdbus = 1
+  await v.press({ key: `open-files-${note}` })
+  await clock.settle()
+  expect(shows().slice(1), 'no file manager answers: xdg-open opens the folder').toEqual([dbus, ['xdg-open', dir]])
+  expect(toasts, 'still nothing to say').toEqual([])
+
+  exitOf['xdg-open'] = 4
+  await v.press({ key: `open-files-${note}` })
+  await clock.settle()
+  expect(shows().length, 'both tried again').toBe(5)
+  expect(toasts.pop(), 'said once nothing could').toBe(`Couldn't show a b's note.md in its folder`)
+
+  await v.press({ key: `open-files-${gone}` })
+  await clock.settle()
+  expect(shows().length, 'a missing file: nothing run').toBe(5)
+  expect(toasts.pop()).toBe('File not found: gone.md')
+
+  delete exitOf.gdbus
+  delete exitOf['xdg-open']
+  await v.press({ key: `open-files-${dir}` })
+  await clock.settle()
+  expect(shows().slice(5), 'a folder row: the folder itself shown').toEqual([
+    ['gdbus', 'call', '--session', '--dest', 'org.freedesktop.FileManager1', '--object-path', '/org/freedesktop/FileManager1',
+      '--method', 'org.freedesktop.FileManager1.ShowFolders', "['file:///home/user/vault']", ''],
+  ])
+
+  cannotStart.add('gdbus')
+  await v.press({ key: `open-files-${note}` })
+  await clock.settle()
+  expect(shows().slice(6), 'no gdbus installed: xdg-open opens the folder').toEqual([dbus, ['xdg-open', dir]])
+  expect(toasts, 'nothing to say').toEqual([])
+  await v.unmount()
+})
+
+test(`Linux: Gemini usage is read with the agy found on PATH, in /snap/bin or ~/.local/bin, and the account from a snap install's own logs`, { timeoutMs: 30000 }, async ($, on) => {
+  const snap = `${HOME_LINUX}/snap/antigravity-cli/common/.gemini/antigravity-cli`
+  const names = ['cli-20261216_120000.log']
+  on('fs.list', async ($, e, next) => slash(e.path) === `${snap}/log`
+    ? { value: names.map(name => ({ name, kind: 'file', size: 1, mtimeMs: 1, isLink: false })) } as never : next(e))
+  const own = `${HOME_LINUX}/.gemini/antigravity-cli`
+  // Both folders exist: the own one's runs are newer, but the snap's log was written last, so the snap's is used.
+  const dirs: Record<string, number> = { [`${own}/brain`]: 3, [`${own}/log`]: 4, [`${snap}/brain`]: 2, [`${snap}/log`]: 5, '/usr/local/bin/agy': 1 }
+  const disk: { files: Record<string, string> } = { files: {} }
+  const stat = (path: string) => {
+    const p = slash(path)
+    if (p in dirs) return { value: { kind: 'dir', size: 0, mtimeMs: dirs[p], isLink: false } }
+    if (p in disk.files) return { value: { kind: 'file', size: 0, mtimeMs: 1, isLink: false } }
+    throw new Error(`ENOENT: ${path}`)
+  }
+  const t = await fableChat($, on, 'desktop', { linux: true, stat })
+  disk.files = t.files
+  t.agy.usage = () => ({ status: 'SUCCESS', command: { data: { groups: [{ name: 'Other', buckets: [{}] }] } } })
+  t.files[`${snap}/log/${names[0]}`] = 'I1216 12:00:01.000000 1 server_oauth.go:226] OAuth: authenticated successfully as snap@example.com'
+  const v = await mountPane($, 'desktop', 44)
+  const usageRuns = () => t.ran.filter(a => a.includes('/usage'))
+  try {
+    await t.clock.advance(70_000)
+    expect(usageRuns(), 'no agy anywhere (a folder named agy is no program): never run').toEqual([])
+    t.files['/snap/bin/agy'] = ''
+    await t.clock.advance(150_000)
+    expect([...new Set(usageRuns().map(a => a[0]))], "the snap's agy, every time").toEqual(['/snap/bin/agy'])
+    expect(usageRuns()[0], 'the usage question').toEqual(['/snap/bin/agy', '-p', '/usage', '--output-format', 'json', '--print-timeout', '1m'])
+    expect((writtenJson(t.files, '/side-panel-gemini-usage.json') as { email: string }).email, "the account, from the snap's logs").toBe('snap@example.com')
+    expect((await textsOf(v)).some(x => x.startsWith('Gemini')), 'the Gemini rings').toBe(true)
+    t.files['/usr/bin/agy'] = ''
+    await t.clock.advance(150_000)
+    expect(usageRuns().at(-1)?.[0], 'an agy on PATH comes first').toBe('/usr/bin/agy')
+  } finally { await v.unmount() }
+})
+
+for (const xdg of [undefined, `${HOME_LINUX}/conf`]) {
+  test(`Linux: with no CLAUDE_CODE_EXECPATH and no APPDATA, the app card is found in ${xdg ? 'XDG_CONFIG_HOME' : '~/.config'}/Claude and the chat counts its earlier transcript`, { timeoutMs: 30000 }, async ($, on) => {
+    const config = xdg ? '/conf' : '/.config'
+    const user = (at: string) => JSON.stringify({ type: 'user', timestamp: at, message: { role: 'user', content: 'Go on.' } })
+    const reply = (id: string, usage: object, at: string) =>
+      JSON.stringify({ type: 'assistant', timestamp: at, message: { id, model: 'claude-opus-5-5', role: 'assistant', stop_reason: 'end_turn', content: [], usage } })
+    const OLD_MAIN = `${PROJECT}/${OLD}.jsonl`
+    const texts: Record<string, string> = {
+      [MAIN]: [user('2026-11-10T04:00:00.000Z'), reply('m9', outputOnly(1000), '2026-11-10T04:12:00.000Z')].join('\n'),
+      [OLD_MAIN]: [user('2026-11-10T02:00:00.000Z'), reply('m2', outputOnly(2000), '2026-11-10T02:30:00.000Z')].join('\n'),
+      [`*${config}/Claude/claude-code-sessions/acct-1/org-1/local_card1.json`]: JSON.stringify({ cliSessionId: 'sess1', priorCliSessionIds: [OLD], rewindEdges: [{ parent: OLD, child: 'sess1' }] }),
+    }
+    const disk = chatDisk(on, texts, { [config]: ['autostart', 'Claude', 'gtk-3.0'] })
+    const env: Record<string, string | undefined> = {
+      CLAUDE_CODE_HOST_SESSION_ID: 'local_card1',
+      CLAUDE_CODE_ACCOUNT_UUID: 'acct-1',
+      CLAUDE_CODE_ORGANIZATION_UUID: 'org-1',
+      HOME: HOME_LINUX,
+      XDG_CONFIG_HOME: xdg,
+      USERPROFILE: undefined,
+      APPDATA: undefined,
+      CLAUDE_CODE_EXECPATH: undefined,
+    }
+    on('env.get', async ($, e, next) => {
+      const name = (e as { name: string }).name
+      return name in env ? ({ value: env[name] } as never) : next(e)
+    })
+    const { clock } = rig(on, disk.files, {}, disk.stat)
+    await $.session.start({ source: 'startup', cwd: '/Users/user/vault', surface: 'desktop', isInteractive: true } as never)
+    await clock.settle()
+    const v = await mountPane($, 'desktop')
+    await clock.settle()
+    const says = (await textsOf(v)).join(' | ')
+    const usd = responseUsd('claude-opus-5-5', outputOnly(1000) as FileUsage) + responseUsd('claude-opus-5-5', outputOnly(2000) as FileUsage)
+    expect(await v.find({ type: 'Text', text: new RegExp(`^\\$${usd.toFixed(2).replace('.', '\\.')}$`) }), `the whole chat's cost, $${usd.toFixed(2)}: ${says}`).toBeDefined()
+    expect(disk.reads[OLD_MAIN], 'the earlier transcript read once').toBe(1)
+    expect(logOf(texts), 'the log names it').toContain(`rewind: this chat's earlier transcripts, from its app card: ${OLD.slice(0, 8)}`)
+    await v.unmount()
+  })
+}
+
+test('each chat downloads the price list to a file of its own and deletes it once read', { timeoutMs: 30000 }, async ($, on) => {
+  const downloads: string[][] = []
+  const prices = JSON.stringify({ 'gemini/gemini-4-carbon': { input_cost_per_token: 1e-6, output_cost_per_token: 5e-6 } })
+  const box: { files: Record<string, string> } = { files: {} }
+  on('process.spawn', async function* ($, e) {
+    const argv = [...((e as { argv: readonly string[] }).argv)]
+    downloads.push(argv)
+    const out = argv[argv.indexOf('-o') + 1]
+    if (out) box.files[unresolved(out)] = prices
+    return { value: { code: 0, signal: null } }
+  } as never)
+  const t = await fableChat($, on, 'desktop', { linux: true })
+  box.files = t.files
+  // A list kept more than a day ago: the next check downloads a new one.
+  t.files[`${HOME_LINUX}/.claude/mods-state/side-panel-api-prices.json`] = JSON.stringify({ at: -90_000_000, prices: {} })
+  const v = await mountPane($, 'desktop', 44)
+  try {
+    await t.clock.advance(70_000)
+    const curl = downloads.find(a => a[0] === 'curl')
+    expect(curl, 'curl ran').toBeDefined()
+    const out = curl![curl!.indexOf('-o') + 1]!
+    expect(out, "this chat's own file").toBe(`${HOME_LINUX}/.claude/mods-state/side-panel-api-prices-download-sess1.json`)
+    expect(t.removed, 'deleted once read').toContain(out)
+    expect(out in t.files, 'nothing left behind').toBe(false)
+    expect((writtenJson(t.files, '/side-panel-api-prices.json') as { prices: Record<string, unknown> }).prices, 'the prices kept').toHaveProperty(['gemini-4-carbon'])
+  } finally { await v.unmount() }
+})

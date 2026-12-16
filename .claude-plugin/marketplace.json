@@ -28,7 +28,7 @@
       "name": "side-panel",
       "source": "./mods/side-panel",
       "description": "A pane beside the chat: Claude usage rings and which limit comes first, the context, what the chat used, and a live card per helper agent, with optional ChatGPT and Gemini rings.",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "author": { "name": "cyril12E" },
       "category": "pane",
       "keywords": ["pane", "usage", "context", "agents", "extended"]

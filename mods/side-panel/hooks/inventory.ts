@@ -168,6 +168,38 @@ export function revealPlan(path: string): { path: string } | { refused: string }
   return { path: p }
 }
 
+/** A file:// address for a full Linux path, every character but letters, digits, "-._~" and "/" percent-encoded. */
+export function fileUri(path: string): string {
+  return `file://${path.split('/').map(part => encodeURIComponent(part).replace(/[!'()*]/g, c => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)).join('/')}`
+}
+
+/**
+ * Checks a path before the caller asks Linux to show it in the file manager, and gives the commands to try in turn:
+ * the file manager's own D-Bus call (it opens the folder with the file selected), then xdg-open on the folder.
+ * A full path with no quote or control character only.
+ */
+export function linuxRevealPlan(path: string, isFolder: boolean): { path: string; tries: string[][] } | { refused: string } {
+  if (/["\u0000-\u001f\u007f]/.test(path)) return { refused: 'its path has a quote or a line break' }
+  const p = path.replace(/\/+$/, '')
+  if (!/^\/[^/]/.test(p)) return { refused: 'it is not a full path' }
+  const folder = isFolder ? p : p.slice(0, p.lastIndexOf('/')) || '/'
+  const show = isFolder ? 'ShowFolders' : 'ShowItems'
+  let uri = ''
+  try {
+    uri = fileUri(p)
+  } catch {
+    return { refused: 'its path has a character that cannot be put in an address' }
+  }
+  return {
+    path: p,
+    tries: [
+      ['gdbus', 'call', '--session', '--dest', 'org.freedesktop.FileManager1', '--object-path', '/org/freedesktop/FileManager1',
+        '--method', `org.freedesktop.FileManager1.${show}`, `['${uri}']`, ''],
+      ['xdg-open', folder],
+    ],
+  }
+}
+
 /** An installed plugin: its name and install folder. */
 export type InstalledPlugin = { name: string; installPath: string }
 

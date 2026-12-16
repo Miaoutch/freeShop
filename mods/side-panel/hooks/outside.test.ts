@@ -29,6 +29,9 @@ import {
   geminiProgress,
   agyProcessList,
   agyRunning,
+  agyPlaces,
+  agyDataPlaces,
+  psAgyList,
   geminiAsked,
   geminiEnding,
   geminiName,
@@ -641,4 +644,58 @@ test('a helper through the Claude API key reads "Claude API", with its model and
   expect(apiHelper('[[ripple: claude-api@low]]\nDo X')).toEqual({ model: '', effort: 'low', type: 'Claude API' })
   expect(apiHelper('[[ripple: gpt-6-sol@high]]\nDo X', 'gpt-6-sol')).toBeNull()
   expect(apiHelper('Do X', 'general-purpose')).toBeNull()
+})
+
+test('Linux: the agy processes of a ps listing (elapsed time, program, command line), with their start time; other programs are left out', () => {
+  const now = 1_800_000_000_000
+  // What "ps -C agy -ww -o etime= -o comm= -o args=" prints, plus rows of other programs, which -C keeps out anyway.
+  const listing = [
+    '      00:02 agy             /snap/antigravity-cli/29/bin/agy -p Compte de 1 à 5 --model gemini-4-neon-low --print-timeout 1m',
+    '      00:02 timeout         timeout 60 agy -p Compte de 1 à 5 --model gemini-4-neon-low',
+    '   01:05:09 agy             /home/user/.local/bin/agy -p "Review the change" --print-timeout 20m',
+    ' 1-02:03:04 bash            /usr/bin/bash',
+    '      12:00 grep            grep -n agy notes.md',
+    '      00:07 agy             /home/my user/tools/agy -p hello',
+    '      00:01 agy             /usr/bin/agy',
+    'not a row',
+    '',
+  ].join('\n')
+  expect(psAgyList(listing, now)).toEqual([
+    { at: now - 2_000, cmd: '/snap/antigravity-cli/29/bin/agy -p Compte de 1 à 5 --model gemini-4-neon-low --print-timeout 1m' },
+    { at: now - 3_909_000, cmd: '/home/user/.local/bin/agy -p "Review the change" --print-timeout 20m' },
+    { at: now - 7_000, cmd: '/home/my user/tools/agy -p hello' },
+    { at: now - 1_000, cmd: '/usr/bin/agy' },
+  ])
+  expect(psAgyList(' 2-00:00:00 agy /snap/bin/agy -p x\r\n', now), 'days count, a Windows line end is fine').toEqual([{ at: now - 172_800_000, cmd: '/snap/bin/agy -p x' }])
+  expect(psAgyList('', now), 'none running').toEqual([])
+})
+
+test('Linux: a card stays working while its agy is in the ps listing, and stops once it is gone', () => {
+  const now = 1_800_000_000_000
+  const procs = psAgyList('      00:04 agy             /snap/antigravity-cli/29/bin/agy -p Analyse src/foo.py et liste les bugs probables --model gemini-4-neon-high\n', now)
+  expect(agyRunning('Analyse src/foo.py et liste les bugs probables', now - 4_000, procs), 'matched on its prompt').toBe(true)
+  expect(agyRunning('Another question', now - 4_000, procs), 'another prompt').toBe(false)
+  expect(agyRunning('$p', now - 5_000, procs), 'a shell variable prompt: matched on its start time').toBe(true)
+  expect(agyRunning('Analyse src/foo.py et liste les bugs probables', now, psAgyList('', now)), 'gone').toBe(false)
+  expect(agyRunning('$p', now, psAgyList('      00:03 agy /snap/bin/agy -p /usage --output-format json\n', now)), 'the usage reading is not a run').toBe(false)
+})
+
+test('agy is looked for in its Windows folder, else on PATH, in /snap/bin and in ~/.local/bin', () => {
+  expect(agyPlaces('C:/Users/user', '/usr/bin', true)).toEqual(['C:/Users/user/AppData/Local/agy/bin/agy.exe'])
+  expect(agyPlaces('/home/user', '/usr/local/bin:/usr/bin/:relative/bin::/snap/bin', false), 'PATH first, no relative folder, no repeat').toEqual([
+    '/usr/local/bin/agy',
+    '/usr/bin/agy',
+    '/snap/bin/agy',
+    '/home/user/.local/bin/agy',
+  ])
+  expect(agyPlaces('/home/user', undefined, false), 'no PATH').toEqual(['/snap/bin/agy', '/home/user/.local/bin/agy'])
+  expect(agyPlaces('', '', false), 'no home').toEqual(['/snap/bin/agy'])
+})
+
+test("agy's logs and runs: ~/.gemini/antigravity-cli, and outside Windows also the snap's own home", () => {
+  expect(agyDataPlaces('C:/Users/user', true)).toEqual(['C:/Users/user/.gemini/antigravity-cli'])
+  expect(agyDataPlaces('/home/user', false)).toEqual([
+    '/home/user/.gemini/antigravity-cli',
+    '/home/user/snap/antigravity-cli/common/.gemini/antigravity-cli',
+  ])
 })

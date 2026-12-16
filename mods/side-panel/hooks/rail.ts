@@ -1418,6 +1418,47 @@ export function agyProcessList(stdout: string): { at: number; cmd: string }[] {
   return out
 }
 
+/** Seconds in a ps elapsed time ("[[dd-]hh:]mm:ss"), or NaN. */
+function elapsedSeconds(text: string): number {
+  const m = /^(?:(?:(\d+)-)?(\d+):)?(\d+):(\d+)$/.exec(text)
+  if (!m) return NaN
+  return ((Number(m[1] ?? 0) * 24 + Number(m[2] ?? 0)) * 60 + Number(m[3])) * 60 + Number(m[4])
+}
+
+/**
+ * The agy processes in a Linux process listing ("ps -C agy -ww -o etime= -o comm= -o args=", run by the caller):
+ * elapsed time, program name, command line. Each gets its start time from its elapsed time; a row whose
+ * program is not agy is left out.
+ */
+export function psAgyList(stdout: string, now: number): { at: number; cmd: string }[] {
+  const out: { at: number; cmd: string }[] = []
+  for (const line of stdout.split(/\r?\n/)) {
+    const m = /^\s*(\S+)\s+(\S+)\s+(\S.*?)\s*$/.exec(line)
+    if (!m) continue
+    const seconds = elapsedSeconds(m[1]!)
+    if (Number.isFinite(seconds) && /^agy(?:\.exe)?$/i.test(m[2]!.split('/').pop() ?? '')) out.push({ at: now - seconds * 1000, cmd: m[3]! })
+  }
+  return out
+}
+
+/** Where to look for the agy program: its Windows install folder; elsewhere each folder of PATH, then the snap folder and ~/.local/bin. */
+export function agyPlaces(home: string, path: string | undefined, windows: boolean): string[] {
+  if (windows) return [`${home}/AppData/Local/agy/bin/agy.exe`]
+  const dirs = [...(path ?? '').split(':'), '/snap/bin', home ? `${home}/.local/bin` : '']
+  const out: string[] = []
+  for (const d of dirs) {
+    const dir = d.replace(/\/+$/, '')
+    if (dir.startsWith('/') && !out.includes(`${dir}/agy`)) out.push(`${dir}/agy`)
+  }
+  return out
+}
+
+/** Folders agy may keep its logs and runs in: ~/.gemini/antigravity-cli and, outside Windows, the home a Linux snap install gives it. */
+export function agyDataPlaces(home: string, windows: boolean): string[] {
+  const own = `${home}/.gemini/antigravity-cli`
+  return windows ? [own] : [own, `${home}/snap/antigravity-cli/common/.gemini/antigravity-cli`]
+}
+
 /** Model used when an agy call names none. */
 const GEMINI_DEFAULT = 'gemini-4-neon-high'
 
