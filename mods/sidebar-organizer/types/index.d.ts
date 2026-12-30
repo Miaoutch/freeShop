@@ -23,6 +23,7 @@ declare module 'claude-code' {
       dialogMode: Shaped<string>
       barMode: Shaped<string>
       groupOrder: Shaped<string[]>
+      oldDays: Shaped<string>
       movingGroup: Shaped<string>
     }
   }

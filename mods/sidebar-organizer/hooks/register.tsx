@@ -24,7 +24,10 @@ const barMode = atom({ plugin: 'sidebar-organizer', key: 'barMode' } as const, '
 // The order is also kept in $.store so it outlasts the session.
 const groupOrder = atom({ plugin: 'sidebar-organizer', key: 'groupOrder' } as const, [] as string[], { shape: 'groupOrder-1' })
 const movingGroup = atom({ plugin: 'sidebar-organizer', key: 'movingGroup' } as const, '', { shape: 'movingGroup-1' })
+// "Inactive for more than N days": the text of the field, kept in $.store too.
+const oldDays = atom({ plugin: 'sidebar-organizer', key: 'oldDays' } as const, '7', { shape: 'oldDays-1' })
 const ORDER_KEY = 'groupOrder'
+const DAYS_KEY = 'oldDays'
 
 // Moves one group among the groups as drawn, then saves the whole order.
 async function moveGroup($: Engine, keys: string[], key: string, to: 'up' | 'down' | 'top') {
@@ -288,6 +291,12 @@ function matches(s: Session, q: string, folders: Folder[] = []): boolean {
 
 const DAY = 86400000
 
+// A whole number of days, 1 or more; 0 for anything else.
+function parseDays(text: string): number {
+  const clean = text.trim()
+  return /^\d{1,5}$/.test(clean) ? Number(clean) : 0
+}
+
 async function renameSession($: Engine, id: string, title: string) {
   const clean = title.trim()
   await update($, barMode, () => '')
@@ -373,6 +382,12 @@ export const register: Register = on => {
     } catch {
       // No saved order: the default one.
     }
+    try {
+      const stored = await $.store.get(DAYS_KEY)
+      if (typeof stored === 'string' && parseDays(stored)) await update($, oldDays, () => stored)
+    } catch {
+      // No saved number: 7 days.
+    }
     await $.ui.open({ id: PANE, title: TITLE, closeOnEscape: true })
     void refresh($)
 
@@ -418,8 +433,26 @@ export const register: Register = on => {
 
     const visible = d.sessions.filter(s => matches(s, q, d.folders))
     const visibleIds = visible.map(s => s.id)
-    const isOld = (s: Session) => !blocked(s) && ageMs(s.lastActivityAt) > 7 * DAY
-    const isRecent = (s: Session) => !blocked(s) && !!Date.parse(s.lastActivityAt) && ageMs(s.lastActivityAt) < 7 * DAY
+    const daysText = await read($, oldDays)
+    const days = parseDays(daysText)
+    const olderThan = (s: Session, n: number) => n > 0 && !blocked(s) && ageMs(s.lastActivityAt) > n * DAY
+    const isOld = (s: Session) => olderThan(s, days)
+    // Selects exactly the visible sessions older than that; the button pressed twice lets go of them.
+    const selectOld = async (text: string, canClear: boolean) => {
+      const n = parseDays(text)
+      if (!n) return setStatus($, 'Type a number of days, 1 or more')
+      await update($, oldDays, () => String(n))
+      const ids = visible.filter(s => olderThan(s, n)).map(s => s.id)
+      await update($, selected, list =>
+        canClear && list.length === ids.length && ids.every(id => list.includes(id)) ? [] : ids,
+      )
+      await setStatus($, ids.length ? '' : `No session inactive for more than ${n} days`)
+      try {
+        await $.store.set(DAYS_KEY, String(n))
+      } catch {
+        // Not saved: the number still holds for this session.
+      }
+    }
 
     // Sessions in no folder are grouped by project, most recently used project first.
     const unfiled = visible.filter(s => !s.folderId || !d.folders.some(f => f.id === s.folderId))
@@ -517,34 +550,21 @@ export const register: Register = on => {
                 ),
               )
             })()}
-            <Button
-              key="sel-old"
-              plain
-              label="Select sessions inactive for more than 7 days"
-              onPress={() => {
-                const oldIds = visible.filter(isOld).map(s => s.id)
-                const allOldSel = oldIds.length > 0 && oldIds.every(id => sel.includes(id))
-                return update($, selected, list => (allOldSel ? list.filter(id => !oldIds.includes(id)) : oldIds))
-              }}
-            >
+            <Button key="sel-old" plain label={`Select sessions inactive for more than ${days || '?'} days`} onPress={() => selectOld(daysText, true)}>
               <Text size="footnote" color={C.amber}>
-                ● &gt; 7d
+                ● &gt; {days || '?'}d
               </Text>
             </Button>
-            <Button
-              key="sel-recent"
-              plain
-              label="Select sessions active in the last 7 days"
-              onPress={() => {
-                const recentIds = visible.filter(isRecent).map(s => s.id)
-                const allRecentSel = recentIds.length > 0 && recentIds.every(id => sel.includes(id))
-                return update($, selected, list => (allRecentSel ? list.filter(id => !recentIds.includes(id)) : recentIds))
-              }}
-            >
-              <Text size="footnote" color={C.text}>
-                ● &lt; 7d
-              </Text>
-            </Button>
+            <Box width={8}>
+              <Input
+                key="old-days"
+                placeholder="days"
+                value={daysText}
+                submitLabel="select"
+                onInput={value => update($, oldDays, () => value)}
+                onSubmit={value => selectOld(value, false)}
+              />
+            </Box>
           </Box>
           <Text mono size="footnote" color={sel.length ? C.accent : C.muted} wrap="truncate-end">
             {sel.length} selected

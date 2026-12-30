@@ -78,18 +78,6 @@ test('the pane lists folders and sessions, and selection drives move and archive
   await ui.press({ key: 'sel-old' } as never)
   expect((await ui.find({ type: 'Text', text: /selected/ }))?.text).toContain('0 selected')
 
-  // "< 7d" takes the recent sessions only: neither the old one nor the pinned one, and they can be archived at once.
-  await ui.press({ key: 'sel-recent' } as never)
-  expect((await ui.find({ type: 'Text', text: /selected/ }))?.text).toContain('2 selected')
-  await ui.press({ key: 'sel-recent' } as never)
-  expect((await ui.find({ type: 'Text', text: /selected/ }))?.text).toContain('0 selected')
-  await ui.press({ key: 'sel-recent' } as never)
-  const before = calls.length
-  await ui.press({ key: 'archive' } as never)
-  await ui.press({ key: 'archive-confirm' } as never)
-  const archived = calls.slice(before).filter(c => c.tool === 'archive_session')
-  expect(archived.map(c => (c.args as { session_id: string }).session_id).sort()).toEqual(['s1', 's2'])
-
   await ui.input({ key: 'filter', text: 'acme', kind: 'change' } as never)
   expect(await ui.find({ type: 'Button', key: 's-s2' } as never)).toBeFalsy()
   expect(await ui.find({ type: 'Button', key: 's-s1' } as never)).toBeTruthy()
@@ -290,6 +278,76 @@ test('a clicked group moves with the arrows and h/b, and the order is kept for l
   await ui.press({ key: 'group-down' } as never)
   expect(await order()).toEqual(['fold-g1', 'fold-project:Telegram', 'fold-project:Claude'])
   expect(saved.groupOrder).toEqual(['g1', 'project:Telegram', 'project:Claude'])
+  await ui.unmount()
+})
+
+test('sessions older than a chosen number of days are selected, archived, and the number is kept', async ($, on) => {
+  const ago = (days: number) => new Date(Date.now() - days * 86400000).toISOString()
+  const live = [
+    { sessionId: 'd1', title: 'One day', lastActivityAt: ago(1), group: null },
+    { sessionId: 'd10', title: 'Ten days', lastActivityAt: ago(10), group: null },
+    { sessionId: 'd40', title: 'Forty days', lastActivityAt: ago(40), group: null },
+    { sessionId: 'd50', title: 'Pinned old', lastActivityAt: ago(50), pinned: true, group: null },
+    { sessionId: 'd0', title: 'Undated', lastActivityAt: '', group: null },
+  ]
+  const saved: Record<string, unknown> = {}
+  const archived: string[] = []
+  on('command.register', () => ({ value: { command: 'organizer' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('store.set', (_, e) => {
+    const { key, value } = e as unknown as { key: string; value: unknown }
+    saved[key] = value
+    return { value: undefined }
+  })
+  on('store.get', (_, e) => ({ value: saved[(e as unknown as { key: string }).key] }))
+  on('mcp.call', (_, e) => {
+    const { tool, args } = e as unknown as { tool: string; args: { session_id: string } }
+    if (tool === 'archive_session') archived.push(args.session_id)
+    const body = tool === 'list_groups' ? [] : tool === 'list_sessions' ? live : { ok: true }
+    return { value: { content: [{ type: 'text', text: JSON.stringify(body) }], isError: false } }
+  })
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.command.run({ command: 'organizer', args: '' } as never)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'refresh' } as never)
+  const ticked = async () =>
+    (await ui.findAll({ type: 'Button' })).filter(b => b.text?.includes('☑')).map(b => (b as unknown as { key?: string }).key)
+
+  // 7 days until the person says otherwise.
+  await ui.press({ key: 'sel-old' } as never)
+  expect(await ticked()).toEqual(['s-d10', 's-d40'])
+
+  // A larger number narrows the selection to the older sessions; it never keeps the newer ones.
+  await ui.input({ key: 'old-days', text: '30', kind: 'change' } as never)
+  expect((await ui.find({ type: 'Button', key: 'sel-old' } as never))?.text).toContain('> 30d')
+  await ui.press({ key: 'sel-old' } as never)
+  expect(await ticked()).toEqual(['s-d40'])
+  await ui.press({ key: 'sel-old' } as never)
+  expect(await ticked()).toEqual([])
+
+  // Something that is not a number of days selects nothing and says so.
+  for (const text of ['', 'abc', '0', '-3']) {
+    await ui.input({ key: 'old-days', text, kind: 'change' } as never)
+    await ui.press({ key: 'sel-old' } as never)
+    expect(await ticked()).toEqual([])
+    expect((await ui.find({ type: 'Text', text: /number of days/ }))?.text).toBeTruthy()
+  }
+  expect(saved.oldDays).toBe('30')
+
+  // Enter in the field selects too, and the selection can be archived.
+  await ui.input({ key: 'old-days', text: '5' } as never)
+  expect(await ticked()).toEqual(['s-d10', 's-d40'])
+  expect(saved.oldDays).toBe('5')
+  await ui.press({ key: 'archive' } as never)
+  await ui.press({ key: 'archive-confirm' } as never)
+  expect(archived).toEqual(['d10', 'd40'])
+
+  // The number comes back when the pane is opened again.
+  saved.oldDays = '12'
+  await $.command.run({ command: 'organizer', args: '' } as never)
+  expect((await ui.find({ type: 'Button', key: 'sel-old' } as never))?.text).toContain('> 12d')
   await ui.unmount()
 })
 
