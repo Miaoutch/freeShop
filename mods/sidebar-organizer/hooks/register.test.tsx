@@ -19,6 +19,7 @@ const SESSIONS = [
   { sessionId: 's1', title: 'Quote for Acme', lastActivityAt: new Date().toISOString(), group: { id: 'g1' } },
   { sessionId: 's2', title: 'Bot experiments', lastActivityAt: new Date().toISOString(), group: null },
   { sessionId: 's4', title: 'Pinned one', lastActivityAt: new Date().toISOString(), pinned: true, group: null },
+  { sessionId: 's5', title: 'Undated', lastActivityAt: '', group: null },
   { sessionId: 's3', title: 'Old draft', lastActivityAt: new Date(Date.now() - 30 * 86400000).toISOString(), group: null },
 ]
 
@@ -59,7 +60,7 @@ test('the pane lists folders and sessions, and selection drives move and archive
   expect(calls.some(c => c.tool === 'archive_session')).toBe(true)
 
   await ui.press({ key: 'sel-all' } as never)
-  expect((await ui.find({ type: 'Text', text: /selected/ }))?.text).toContain('4 selected')
+  expect((await ui.find({ type: 'Text', text: /selected/ }))?.text).toContain('5 selected')
   expect((await ui.find({ type: 'Button', key: 'sel-all' } as never))?.text).toContain('Deselect all')
   await ui.press({ key: 'sel-all' } as never)
   expect((await ui.find({ type: 'Text', text: /selected/ }))?.text).toContain('0 selected')
@@ -76,6 +77,18 @@ test('the pane lists folders and sessions, and selection drives move and archive
   expect((await ui.find({ type: 'Text', text: /selected/ }))?.text).toContain('1 selected')
   await ui.press({ key: 'sel-old' } as never)
   expect((await ui.find({ type: 'Text', text: /selected/ }))?.text).toContain('0 selected')
+
+  // "< 7d" takes the recent sessions only: neither the old one nor the pinned one, and they can be archived at once.
+  await ui.press({ key: 'sel-recent' } as never)
+  expect((await ui.find({ type: 'Text', text: /selected/ }))?.text).toContain('2 selected')
+  await ui.press({ key: 'sel-recent' } as never)
+  expect((await ui.find({ type: 'Text', text: /selected/ }))?.text).toContain('0 selected')
+  await ui.press({ key: 'sel-recent' } as never)
+  const before = calls.length
+  await ui.press({ key: 'archive' } as never)
+  await ui.press({ key: 'archive-confirm' } as never)
+  const archived = calls.slice(before).filter(c => c.tool === 'archive_session')
+  expect(archived.map(c => (c.args as { session_id: string }).session_id).sort()).toEqual(['s1', 's2'])
 
   await ui.input({ key: 'filter', text: 'acme', kind: 'change' } as never)
   expect(await ui.find({ type: 'Button', key: 's-s2' } as never)).toBeFalsy()

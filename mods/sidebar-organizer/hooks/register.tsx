@@ -419,6 +419,7 @@ export const register: Register = on => {
     const visible = d.sessions.filter(s => matches(s, q, d.folders))
     const visibleIds = visible.map(s => s.id)
     const isOld = (s: Session) => !blocked(s) && ageMs(s.lastActivityAt) > 7 * DAY
+    const isRecent = (s: Session) => !blocked(s) && !!Date.parse(s.lastActivityAt) && ageMs(s.lastActivityAt) < 7 * DAY
 
     // Sessions in no folder are grouped by project, most recently used project first.
     const unfiled = visible.filter(s => !s.folderId || !d.folders.some(f => f.id === s.folderId))
@@ -528,6 +529,20 @@ export const register: Register = on => {
             >
               <Text size="footnote" color={C.amber}>
                 ● &gt; 7d
+              </Text>
+            </Button>
+            <Button
+              key="sel-recent"
+              plain
+              label="Select sessions active in the last 7 days"
+              onPress={() => {
+                const recentIds = visible.filter(isRecent).map(s => s.id)
+                const allRecentSel = recentIds.length > 0 && recentIds.every(id => sel.includes(id))
+                return update($, selected, list => (allRecentSel ? list.filter(id => !recentIds.includes(id)) : recentIds))
+              }}
+            >
+              <Text size="footnote" color={C.text}>
+                ● &lt; 7d
               </Text>
             </Button>
           </Box>

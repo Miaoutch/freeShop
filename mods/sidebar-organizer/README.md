@@ -5,7 +5,7 @@ A pane for the Claude desktop app that helps you keep a long list of sessions ti
 - create, rename and delete sidebar folders, and fold or unfold each one, or all of them at once (⊟ ⊞);
 - put the groups in the order you like: click a group's row to select it, then move it with ⤒ ▲ ▼ or the keys t (top), h (up) and b (down). The order is kept for later sessions. It only applies to the pane: the app's sidebar keeps its own order;
 - search sessions by title, folder name or project name;
-- select sessions one by one, all at once, or only those idle for more than 7 days;
+- select sessions one by one, all at once, only those idle for more than 7 days, or only those active in the last 7 days;
 - move the selection to a folder (or a new one), rename a single session, or archive the selection after a confirmation;
 - delete the selection for good after a confirmation; the app then asks you to approve each batch of up to 25 sessions. Running and pinned sessions are skipped, and so are open ones. Deleting removes the transcripts and cannot be undone, so use archive when you want a way back;
 - press Escape to let go of a selected group, then to clear the selected sessions, then to close the pane.
