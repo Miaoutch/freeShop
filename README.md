@@ -1,5 +1,7 @@
 # freeShop — Community mods for Claude Code
 
+English | [日本語](README.ja.md)
+
 **freeShop** is a free, open collection of mods for [Claude Code](https://claude.com/claude-code): themes, panes, slash commands, status lines, hooks. Anyone can install them in two commands, and anyone can add their own with a pull request.
 
 - **Free and open.** Every mod is MIT-licensed and its source is right here.
